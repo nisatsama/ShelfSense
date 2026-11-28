@@ -4,10 +4,10 @@ import { api, extractErrorMessage } from '../api/client';
 import type { InventoryItem, Product } from '../api/types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { EmptyState, ErrorBanner, LoadingSkeleton, Modal, PageHeader, StatusBadge } from '../components/UiPrimitives';
+import { DemoReadOnlyBadge, EmptyState, ErrorBanner, LoadingSkeleton, Modal, PageHeader, StatusBadge } from '../components/UiPrimitives';
 
 export const ProductsPage: React.FC = () => {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isDemo } = useAuth();
   const { showSuccess, showError } = useToast();
   const [products, setProducts] = useState<Product[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
@@ -102,7 +102,7 @@ export const ProductsPage: React.FC = () => {
         title="Product Catalog"
         subtitle="Manage SKUs, pricing, categories, and network-wide available stock."
         actions={
-          isAdmin && (
+          isAdmin ? (
             <button
               type="button"
               onClick={openCreate}
@@ -110,7 +110,9 @@ export const ProductsPage: React.FC = () => {
             >
               <Plus className="h-4 w-4" /> New Product
             </button>
-          )
+          ) : isDemo ? (
+            <DemoReadOnlyBadge />
+          ) : undefined
         }
       />
 

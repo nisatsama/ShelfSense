@@ -5,6 +5,7 @@ export interface Account {
   loginIdentifier: string;
   role: AccountRole;
   enabled: boolean;
+  demo?: boolean;
   createdAt: string;
   updatedAt: string;
 }

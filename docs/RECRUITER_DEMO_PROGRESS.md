@@ -48,8 +48,8 @@
 | **M0** | Repository audit, branch setup, and implementation plan | **COMPLETED** | `d1c8b92` |
 | **M1** | Backend demo authentication (`POST /api/v1/auth/demo`), config (`SHELF_SENSE_DEMO_ENABLED`), `JwtTokenService` `demo=true` claim, `/auth/me` `demo` flag | **COMPLETED** | `9b3f385` |
 | **M2** | Backend read-only security enforcement filter (`DemoReadOnlyFilter`) blocking `POST`/`PUT`/`PATCH`/`DELETE` and `/api/v1/accounts/**` for `demo=true` JWTs | **COMPLETED** | `f9d83f2` |
-| **M3** | Idempotent demo account (`demo@shelfsense.local`) and realistic sample data provisioning (`DemoDataSeeder`) preserving invariants & ledger | **COMPLETED** | Pending commit |
-| **M4** | Frontend `AuthContext` demo integration, `LoginPage` "Explore Live Demo →" button, `Layout` DEMO MODE banner/badge & Exit Demo, read-only guards on all pages | **PENDING** | — |
+| **M3** | Idempotent demo account (`demo@shelfsense.local`) and realistic sample data provisioning (`DemoDataSeeder`) preserving invariants & ledger | **COMPLETED** | `df44158` |
+| **M4** | Frontend `AuthContext` demo integration, `LoginPage` "Explore Live Demo →" button, `Layout` DEMO MODE banner/badge & Exit Demo, read-only guards on all pages | **COMPLETED** | Pending commit |
 | **M5** | Comprehensive backend & frontend tests, full suite verification (Backend, Frontend, ML), deployment readiness & documentation (`docs/RECRUITER_DEMO.md`, `README.md`, `docs/API.md`) | **PENDING** | — |
 
 ---
@@ -74,11 +74,28 @@
 - `src/main/java/com/nisatsama/shelfsense/forecast/DemandForecastRepository.java`
 - `src/main/java/com/nisatsama/shelfsense/replenishment/ReplenishmentRecommendationRepository.java`
 - `src/test/java/com/nisatsama/shelfsense/RecruiterDemoProvisioningIntegrationTests.java`
+- `frontend/src/api/types.ts`
+- `frontend/src/api/client.ts`
+- `frontend/src/context/AuthContext.tsx`
+- `frontend/src/components/ProtectedRoute.tsx`
+- `frontend/src/components/Layout.tsx`
+- `frontend/src/components/UiPrimitives.tsx`
+- `frontend/src/pages/LoginPage.tsx`
+- `frontend/src/pages/ReservationsPage.tsx`
+- `frontend/src/pages/ForecastingPage.tsx`
+- `frontend/src/pages/ProductsPage.tsx`
+- `frontend/src/pages/LocationsPage.tsx`
+- `frontend/src/pages/InventoryPage.tsx`
+- `frontend/src/pages/TransfersPage.tsx`
+- `frontend/src/pages/ProcurementPage.tsx`
+- `frontend/src/pages/ReplenishmentPage.tsx`
+- `frontend/src/test/RecruiterDemo.test.tsx`
 
 ## 4. Tests Executed
 - **M1 Targeted Backend Suite:** **15/15 PASSED** (`0` failures, `0` errors, `0` skipped).
 - **M2 Targeted Backend Suite:** **19/19 PASSED** (`0` failures, `0` errors, `0` skipped).
-- **M3 Demo Suite** (`RecruiterDemoDisabledIntegrationTests`, `RecruiterDemoAuthIntegrationTests`, `RecruiterDemoReadOnlySecurityIntegrationTests`, `RecruiterDemoProvisioningIntegrationTests`): **11/11 PASSED** (`0` failures, `0` errors, `0` skipped).
+- **M3 Demo Suite:** **11/11 PASSED** (`0` failures, `0` errors, `0` skipped).
+- **M4 Frontend Suite & Build** (`npm test` + `npm run build`): **19/19 Vitest PASSED**, `tsc -b && vite build` succeeded.
 
 ## 5. Known Issues & Next Steps
-- **Next Step:** Commit M3 (`feat(demo): provision isolated recruiter sample data`), then implement **M4** (Frontend recruiter demo experience).
+- **Next Step:** Commit M4 (`feat(frontend): add one-click recruiter demo experience`), then execute **M5** (deployment config, documentation, and full end-to-end verification across Backend, Frontend, and ML).

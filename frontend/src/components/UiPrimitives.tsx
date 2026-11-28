@@ -120,6 +120,14 @@ export const ErrorBanner: React.FC<{ message: string; onRetry?: () => void }> = 
   </div>
 );
 
+export const DemoReadOnlyBadge: React.FC<{ message?: string }> = ({
+  message = 'Disabled in recruiter demo mode.',
+}) => (
+  <span className="inline-flex items-center rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800">
+    {message}
+  </span>
+);
+
 export const Modal: React.FC<{
   open: boolean;
   title: string;

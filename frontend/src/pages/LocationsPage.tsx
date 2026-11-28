@@ -4,10 +4,10 @@ import { api, extractErrorMessage } from '../api/client';
 import type { InventoryItem, Location, LocationType } from '../api/types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { EmptyState, ErrorBanner, LoadingSkeleton, Modal, PageHeader, StatusBadge } from '../components/UiPrimitives';
+import { DemoReadOnlyBadge, EmptyState, ErrorBanner, LoadingSkeleton, Modal, PageHeader, StatusBadge } from '../components/UiPrimitives';
 
 export const LocationsPage: React.FC = () => {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isDemo } = useAuth();
   const { showSuccess, showError } = useToast();
   const [locations, setLocations] = useState<Location[]>([]);
   const [typeFilter, setTypeFilter] = useState<string>('');
@@ -77,7 +77,7 @@ export const LocationsPage: React.FC = () => {
         title="Supply Chain Locations"
         subtitle="Warehouses, distribution centres, and retail stores across the ShelfSense network."
         actions={
-          isAdmin && (
+          isAdmin ? (
             <button
               type="button"
               onClick={() => setModalOpen(true)}
@@ -85,7 +85,9 @@ export const LocationsPage: React.FC = () => {
             >
               <Plus className="h-4 w-4" /> New Location
             </button>
-          )
+          ) : isDemo ? (
+            <DemoReadOnlyBadge />
+          ) : undefined
         }
       />
 

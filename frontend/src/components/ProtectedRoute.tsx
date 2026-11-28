@@ -6,7 +6,7 @@ export const ProtectedRoute: React.FC<{ children: React.ReactNode; requireAdmin?
   children,
   requireAdmin = false,
 }) => {
-  const { user, loading } = useAuth();
+  const { user, loading, isAdmin, isDemo } = useAuth();
 
   if (loading) {
     return (
@@ -20,7 +20,7 @@ export const ProtectedRoute: React.FC<{ children: React.ReactNode; requireAdmin?
     return <Navigate to="/login" replace />;
   }
 
-  if (requireAdmin && user.role !== 'ADMIN') {
+  if (requireAdmin && (!isAdmin || isDemo)) {
     return <Navigate to="/" replace />;
   }
 

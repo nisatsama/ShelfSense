@@ -14,10 +14,12 @@ import {
 } from 'recharts';
 import { api, extractErrorMessage } from '../api/client';
 import type { Forecast, Location, ModelInfo, Product } from '../api/types';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { ErrorBanner, LoadingSkeleton, PageHeader, StatCard, StatusBadge } from '../components/UiPrimitives';
+import { DemoReadOnlyBadge, ErrorBanner, LoadingSkeleton, PageHeader, StatCard, StatusBadge } from '../components/UiPrimitives';
 
 export const ForecastingPage: React.FC = () => {
+  const { isDemo } = useAuth();
   const { showSuccess, showError } = useToast();
   const [forecasts, setForecasts] = useState<Forecast[]>([]);
   const [selected, setSelected] = useState<Forecast | null>(null);
@@ -60,6 +62,7 @@ export const ForecastingPage: React.FC = () => {
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isDemo) return;
     setGenerating(true);
     try {
       const { data } = await api.post<Forecast>('/api/v1/forecasts/generate', {
@@ -107,30 +110,35 @@ export const ForecastingPage: React.FC = () => {
 
       {/* Generate Forecast Form */}
       <div className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-        <h2 className="mb-3 text-sm font-semibold text-slate-900">Run Live Demand Forecast</h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-900">Run Live Demand Forecast</h2>
+          {isDemo && <DemoReadOnlyBadge />}
+        </div>
         <form onSubmit={handleGenerate} className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-          <select required value={productId} onChange={(e) => setProductId(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">
+          <select required disabled={isDemo} value={productId} onChange={(e) => setProductId(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50 disabled:text-slate-400">
             <option value="">Select product...</option>
             {products.map((p) => <option key={p.id} value={p.id}>{p.sku} — {p.name}</option>)}
           </select>
-          <select required value={locationId} onChange={(e) => setLocationId(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">
+          <select required disabled={isDemo} value={locationId} onChange={(e) => setLocationId(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50 disabled:text-slate-400">
             <option value="">Select location...</option>
             {locations.map((l) => <option key={l.id} value={l.id}>{l.code} — {l.name}</option>)}
           </select>
           <input
             required
+            disabled={isDemo}
             type="number"
             min="1"
             max="90"
             value={horizonDays}
             onChange={(e) => setHorizonDays(e.target.value)}
             placeholder="Horizon days"
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50 disabled:text-slate-400"
           />
           <button
             type="submit"
-            disabled={generating}
-            className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-60"
+            disabled={generating || isDemo}
+            title={isDemo ? 'Disabled in recruiter demo mode.' : undefined}
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Sparkles className="h-4 w-4" />
             {generating ? 'Forecasting...' : 'Generate Forecast'}

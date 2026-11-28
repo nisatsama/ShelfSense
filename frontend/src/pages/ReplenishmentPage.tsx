@@ -4,10 +4,10 @@ import { api, extractErrorMessage } from '../api/client';
 import type { ReplenishmentRecommendation, Supplier } from '../api/types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { EmptyState, ErrorBanner, LoadingSkeleton, Modal, PageHeader, StatusBadge } from '../components/UiPrimitives';
+import { DemoReadOnlyBadge, EmptyState, ErrorBanner, LoadingSkeleton, Modal, PageHeader, StatusBadge } from '../components/UiPrimitives';
 
 export const ReplenishmentPage: React.FC = () => {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isDemo } = useAuth();
   const { showSuccess, showError } = useToast();
   const [items, setItems] = useState<ReplenishmentRecommendation[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
@@ -90,7 +90,7 @@ export const ReplenishmentPage: React.FC = () => {
         title="Replenishment Engine"
         subtitle="Reorder points, safety stock, incoming supply deductions, and forecast-backed order quantities."
         actions={
-          isAdmin && (
+          isAdmin ? (
             <button
               type="button"
               disabled={running}
@@ -100,7 +100,9 @@ export const ReplenishmentPage: React.FC = () => {
               <RefreshCw className={`h-4 w-4 ${running ? 'animate-spin' : ''}`} />
               {running ? 'Calculating...' : 'Run Replenishment'}
             </button>
-          )
+          ) : isDemo ? (
+            <DemoReadOnlyBadge />
+          ) : undefined
         }
       />
 

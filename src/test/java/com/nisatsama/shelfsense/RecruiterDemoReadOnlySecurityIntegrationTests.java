@@ -43,7 +43,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional
-@TestPropertySource(properties = "shelfsense.demo.enabled=true")
+@TestPropertySource(properties = {
+        "shelfsense.demo.enabled=true",
+        "shelfsense.demo.seed-on-startup=false"
+})
 class RecruiterDemoReadOnlySecurityIntegrationTests {
 
     @Autowired MockMvc mvc;

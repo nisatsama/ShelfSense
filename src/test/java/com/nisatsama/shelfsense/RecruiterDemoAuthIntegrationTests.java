@@ -32,6 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Transactional
 @TestPropertySource(properties = {
         "shelfsense.demo.enabled=true",
+        "shelfsense.demo.seed-on-startup=false",
         "shelfsense.demo.token-expiration=PT45M"
 })
 class RecruiterDemoAuthIntegrationTests {

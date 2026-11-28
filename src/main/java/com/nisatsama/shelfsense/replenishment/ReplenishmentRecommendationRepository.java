@@ -23,4 +23,6 @@ public interface ReplenishmentRecommendationRepository extends JpaRepository<Rep
     Optional<ReplenishmentRecommendation> findDetailedById(Long id);
 
     long countByStatus(ReplenishmentStatus status);
+
+    boolean existsByProductIdAndLocationIdAndStatus(Long productId, Long locationId, ReplenishmentStatus status);
 }

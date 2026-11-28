@@ -53,4 +53,6 @@ public interface InventoryTransferRepository extends JpaRepository<InventoryTran
     );
 
     long countByStatusIn(Collection<TransferStatus> statuses);
+
+    boolean existsByTransferNumber(String transferNumber);
 }

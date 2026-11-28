@@ -38,4 +38,8 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
     );
 
     long countByStatusIn(Collection<PurchaseOrderStatus> statuses);
+
+    boolean existsByPoNumber(String poNumber);
+
+    Optional<PurchaseOrder> findByPoNumber(String poNumber);
 }

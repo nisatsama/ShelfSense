@@ -47,8 +47,8 @@
 |---|---|---|---|
 | **M0** | Repository audit, branch setup, and implementation plan | **COMPLETED** | `d1c8b92` |
 | **M1** | Backend demo authentication (`POST /api/v1/auth/demo`), config (`SHELF_SENSE_DEMO_ENABLED`), `JwtTokenService` `demo=true` claim, `/auth/me` `demo` flag | **COMPLETED** | `9b3f385` |
-| **M2** | Backend read-only security enforcement filter (`DemoReadOnlyFilter`) blocking `POST`/`PUT`/`PATCH`/`DELETE` and `/api/v1/accounts/**` for `demo=true` JWTs | **COMPLETED** | Pending commit |
-| **M3** | Idempotent demo account (`demo@shelfsense.local`) and realistic sample data provisioning (`DemoDataSeeder`) preserving invariants & ledger | **PENDING** | — |
+| **M2** | Backend read-only security enforcement filter (`DemoReadOnlyFilter`) blocking `POST`/`PUT`/`PATCH`/`DELETE` and `/api/v1/accounts/**` for `demo=true` JWTs | **COMPLETED** | `f9d83f2` |
+| **M3** | Idempotent demo account (`demo@shelfsense.local`) and realistic sample data provisioning (`DemoDataSeeder`) preserving invariants & ledger | **COMPLETED** | Pending commit |
 | **M4** | Frontend `AuthContext` demo integration, `LoginPage` "Explore Live Demo →" button, `Layout` DEMO MODE banner/badge & Exit Demo, read-only guards on all pages | **PENDING** | — |
 | **M5** | Comprehensive backend & frontend tests, full suite verification (Backend, Frontend, ML), deployment readiness & documentation (`docs/RECRUITER_DEMO.md`, `README.md`, `docs/API.md`) | **PENDING** | — |
 
@@ -67,10 +67,18 @@
 - `src/test/java/com/nisatsama/shelfsense/RecruiterDemoAuthIntegrationTests.java`
 - `src/test/java/com/nisatsama/shelfsense/RecruiterDemoDisabledIntegrationTests.java`
 - `src/test/java/com/nisatsama/shelfsense/RecruiterDemoReadOnlySecurityIntegrationTests.java`
+- `src/main/java/com/nisatsama/shelfsense/demo/DemoDataSeeder.java`
+- `src/main/java/com/nisatsama/shelfsense/demo/DemoSeedRunner.java`
+- `src/main/java/com/nisatsama/shelfsense/transfer/InventoryTransferRepository.java`
+- `src/main/java/com/nisatsama/shelfsense/procurement/PurchaseOrderRepository.java`
+- `src/main/java/com/nisatsama/shelfsense/forecast/DemandForecastRepository.java`
+- `src/main/java/com/nisatsama/shelfsense/replenishment/ReplenishmentRecommendationRepository.java`
+- `src/test/java/com/nisatsama/shelfsense/RecruiterDemoProvisioningIntegrationTests.java`
 
 ## 4. Tests Executed
 - **M1 Targeted Backend Suite:** **15/15 PASSED** (`0` failures, `0` errors, `0` skipped).
-- **M2 Targeted Backend Suite** (`AuthenticationIntegrationTests`, `AuthorizationAndOwnershipIntegrationTests`, `RecruiterDemoDisabledIntegrationTests`, `RecruiterDemoAuthIntegrationTests`, `RecruiterDemoReadOnlySecurityIntegrationTests`): **19/19 PASSED** (`0` failures, `0` errors, `0` skipped).
+- **M2 Targeted Backend Suite:** **19/19 PASSED** (`0` failures, `0` errors, `0` skipped).
+- **M3 Demo Suite** (`RecruiterDemoDisabledIntegrationTests`, `RecruiterDemoAuthIntegrationTests`, `RecruiterDemoReadOnlySecurityIntegrationTests`, `RecruiterDemoProvisioningIntegrationTests`): **11/11 PASSED** (`0` failures, `0` errors, `0` skipped).
 
 ## 5. Known Issues & Next Steps
-- **Next Step:** Commit M2 (`feat(security): enforce read-only demo sessions`), then implement **M3** (Demo account and realistic sample data provisioning).
+- **Next Step:** Commit M3 (`feat(demo): provision isolated recruiter sample data`), then implement **M4** (Frontend recruiter demo experience).

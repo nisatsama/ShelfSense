@@ -33,5 +33,6 @@ shelfsense:
     read-timeout-ms: ${SHELF_SENSE_ML_READ_TIMEOUT_MS:5000}
   demo:
     enabled: ${SHELF_SENSE_DEMO_ENABLED:false}
+    seed-on-startup: ${SHELF_SENSE_DEMO_SEED_ON_STARTUP:true}
     account-identifier: ${SHELF_SENSE_DEMO_ACCOUNT_IDENTIFIER:demo@shelfsense.local}
     token-expiration: ${SHELF_SENSE_DEMO_TOKEN_EXPIRATION:PT45M}

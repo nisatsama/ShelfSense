@@ -21,17 +21,20 @@ public class AuthController {
     private final JwtTokenService tokens;
     private final AccountService accountService;
     private final CurrentAccountProvider currentAccountProvider;
+    private final DemoAuthService demoAuthService;
 
     public AuthController(
             AuthenticationManager authenticationManager,
             JwtTokenService tokens,
             AccountService accountService,
-            CurrentAccountProvider currentAccountProvider
+            CurrentAccountProvider currentAccountProvider,
+            DemoAuthService demoAuthService
     ) {
         this.authenticationManager = authenticationManager;
         this.tokens = tokens;
         this.accountService = accountService;
         this.currentAccountProvider = currentAccountProvider;
+        this.demoAuthService = demoAuthService;
     }
 
     @PostMapping("/login")
@@ -40,6 +43,13 @@ public class AuthController {
         var authentication = authenticationManager.authenticate(
                 UsernamePasswordAuthenticationToken.unauthenticated(request.loginIdentifier(), request.password()));
         var issued = tokens.issue(authentication);
+        return new LoginResponse(issued.value(), "Bearer", issued.expiresAt());
+    }
+
+    @PostMapping("/demo")
+    @ResponseStatus(HttpStatus.OK)
+    public LoginResponse demo() {
+        var issued = demoAuthService.issueDemoToken();
         return new LoginResponse(issued.value(), "Bearer", issued.expiresAt());
     }
 
@@ -52,6 +62,9 @@ public class AuthController {
 
     @GetMapping("/me")
     public AccountResponse me() {
-        return AccountResponse.from(currentAccountProvider.requireCurrentAccount());
+        return AccountResponse.from(
+                currentAccountProvider.requireCurrentAccount(),
+                currentAccountProvider.isDemoSession()
+        );
     }
 }

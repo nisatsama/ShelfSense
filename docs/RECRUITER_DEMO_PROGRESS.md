@@ -45,8 +45,8 @@
 
 | Milestone | Scope | Status | Commit SHA |
 |---|---|---|---|
-| **M0** | Repository audit, branch setup, and implementation plan | **IN PROGRESS** | Pending |
-| **M1** | Backend demo authentication (`POST /api/v1/auth/demo`), config (`SHELF_SENSE_DEMO_ENABLED`), `JwtTokenService` `demo=true` claim, `/auth/me` `demo` flag | **PENDING** | — |
+| **M0** | Repository audit, branch setup, and implementation plan | **COMPLETED** | `d1c8b92` |
+| **M1** | Backend demo authentication (`POST /api/v1/auth/demo`), config (`SHELF_SENSE_DEMO_ENABLED`), `JwtTokenService` `demo=true` claim, `/auth/me` `demo` flag | **COMPLETED** | Pending commit |
 | **M2** | Backend read-only security enforcement filter (`DemoReadOnlyFilter`) blocking `POST`/`PUT`/`PATCH`/`DELETE` and `/api/v1/accounts/**` for `demo=true` JWTs | **PENDING** | — |
 | **M3** | Idempotent demo account (`demo@shelfsense.local`) and realistic sample data provisioning (`DemoDataSeeder`) preserving invariants & ledger | **PENDING** | — |
 | **M4** | Frontend `AuthContext` demo integration, `LoginPage` "Explore Live Demo →" button, `Layout` DEMO MODE banner/badge & Exit Demo, read-only guards on all pages | **PENDING** | — |
@@ -55,7 +55,20 @@
 ---
 
 ## 3. Files Changed (So Far)
-- `docs/RECRUITER_DEMO_PROGRESS.md` (created)
+- `docs/RECRUITER_DEMO_PROGRESS.md`
+- `src/main/resources/application.yml`
+- `src/main/java/com/nisatsama/shelfsense/auth/DemoProperties.java`
+- `src/main/java/com/nisatsama/shelfsense/auth/DemoAuthService.java`
+- `src/main/java/com/nisatsama/shelfsense/auth/JwtTokenService.java`
+- `src/main/java/com/nisatsama/shelfsense/auth/AuthController.java`
+- `src/main/java/com/nisatsama/shelfsense/account/dto/AccountResponse.java`
+- `src/main/java/com/nisatsama/shelfsense/security/CurrentAccountProvider.java`
+- `src/main/java/com/nisatsama/shelfsense/security/SecurityConfiguration.java`
+- `src/test/java/com/nisatsama/shelfsense/RecruiterDemoAuthIntegrationTests.java`
+- `src/test/java/com/nisatsama/shelfsense/RecruiterDemoDisabledIntegrationTests.java`
 
-## 4. Known Issues & Next Steps
-- **Next Step:** Commit M0 (`docs: add recruiter demo implementation plan`), then begin **M1** (Backend demo authentication and JWT issuance).
+## 4. Tests Executed
+- **M1 Targeted Backend Suite** (`AuthenticationIntegrationTests`, `AuthorizationAndOwnershipIntegrationTests`, `RecruiterDemoDisabledIntegrationTests`, `RecruiterDemoAuthIntegrationTests`): **15/15 PASSED** (`0` failures, `0` errors, `0` skipped).
+
+## 5. Known Issues & Next Steps
+- **Next Step:** Commit M1 (`feat(auth): add restricted recruiter demo authentication`), then implement **M2** (Backend read-only security enforcement).

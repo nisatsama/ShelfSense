@@ -4,29 +4,32 @@ This document describes the architecture, security model, provisioning strategy,
 
 ---
 
-## 1. Architecture Overview
+## 1. Architecture Overview (Option A — Isolated Demo Deployment)
 
-Recruiter Live Demo Mode allows visitors to explore the deployed ShelfSense platform (`https://shelf-sense-wine.vercel.app/login`) with a single click (**Explore Live Demo →**) without registering, entering credentials, or compromising production data integrity.
+Recruiter Live Demo Mode allows visitors to explore the deployed ShelfSense platform (`https://shelf-sense-wine.vercel.app/login`) with a single click (**Explore Live Demo →**) without registering, entering credentials, or touching operational data. Production uses **Option A: a dedicated demo backend (`SPRING_PROFILES_ACTIVE=demo`) backed by an isolated PostgreSQL database**, while sharing only the stateless FastAPI ML inference service.
 
 ```text
 Browser (/login)
-  │  POST /api/v1/auth/demo (no credentials, no client-supplied identity)
-  ▼
+  ├─ Normal Login / Register ──▶ VITE_API_BASE_URL (Operational Backend + Prod DB, DEMO_ENABLED=false)
+  └─ Explore Live Demo →     ──▶ VITE_DEMO_API_BASE_URL (Demo Profile Backend + Isolated Demo DB)
+       │
+       │  POST /api/v1/auth/demo (no credentials, no client-supplied identity)
+       ▼
 AuthController#demo -> DemoAuthService
   ├─ Checks SHELF_SENSE_DEMO_ENABLED=true (default: false)
   ├─ Verifies demo@shelfsense.local exists, enabled=true, role=USER
-  └─ JwtTokenService#issueDemo -> HS256 JWT (role=USER, demo=true, exp=45m)
-  │
-  ▼
+  └─ JwtTokenService#issueDemo -> HS256 JWT (iss=shelfsense-demo, role=USER, demo=true, exp=45m)
+       │
+       ▼
 Frontend AuthContext
-  ├─ Stores token in localStorage ('shelfsense_token')
+  ├─ Stores token in localStorage ('shelfsense_demo_token') + mode ('shelfsense_auth_mode'='demo')
   ├─ Calls GET /api/v1/auth/me -> { role: "USER", demo: true, ... }
   ├─ Navigates to Dashboard with visible DEMO MODE banner & read-only UI
   │
   ▼
-Every Subsequent API Request
-  ├─ BearerTokenAuthenticationFilter: verifies HS256 signature, issuer, expiry
-  ├─ EnabledAccountFilter: verifies account exists & enabled=true in PostgreSQL
+Every Subsequent Demo API Request (routed to VITE_DEMO_API_BASE_URL)
+  ├─ BearerTokenAuthenticationFilter: verifies HS256 signature, demo issuer, expiry
+  ├─ EnabledAccountFilter: verifies account exists & enabled=true in Demo PostgreSQL
   └─ DemoReadOnlyFilter:
        ├─ Allows GET, HEAD, OPTIONS (except /api/v1/accounts/** -> 403)
        └─ Rejects POST, PUT, PATCH, DELETE -> HTTP 403 FORBIDDEN (ApiError)
@@ -93,33 +96,33 @@ Frontend UI hiding is purely a usability aid; **backend enforcement is authorita
 
 ## 5. Configuration Reference
 
-| Environment Variable | Default | Description |
+| Environment Variable | Default / Profile Default | Description |
 |---|---|---|
-| `SHELF_SENSE_DEMO_ENABLED` | `false` | Enables `POST /api/v1/auth/demo` and startup demo seeding when `true`. |
+| `SPRING_PROFILES_ACTIVE` | *(default)* | Set to `demo` on the dedicated recruiter demo backend deployment. |
+| `SHELF_SENSE_DEMO_DATASOURCE_URL` | *(empty — required in `demo`)* | Dedicated demo PostgreSQL JDBC URL (never falls back to operational DB). |
+| `SHELF_SENSE_DEMO_DATASOURCE_USERNAME` | *(empty — required in `demo`)* | Dedicated demo PostgreSQL username. |
+| `SHELF_SENSE_DEMO_DATASOURCE_PASSWORD` | *(empty — required in `demo`)* | Dedicated demo PostgreSQL password. |
+| `SHELF_SENSE_DEMO_JWT_SECRET` | *(empty — required in `demo`)* | Separate HS256 Base64 signing key for demo backend tokens. |
+| `SHELF_SENSE_DEMO_JWT_ISSUER` | `shelfsense-demo` *(in `demo`)* | Distinct JWT `iss` claim isolating demo tokens from operational tokens (`shelfsense`). |
+| `SHELF_SENSE_DEMO_ENABLED` | `false` (`true` in `demo`) | Enables `POST /api/v1/auth/demo` and startup demo seeding when `true`. |
 | `SHELF_SENSE_DEMO_ACCOUNT_IDENTIFIER` | `demo@shelfsense.local` | Normalized login identifier for the demo `USER` account. |
 | `SHELF_SENSE_DEMO_TOKEN_EXPIRATION` | `PT45M` | ISO-8601 duration for short-lived demo JWTs (30–60 min recommended). |
 | `SHELF_SENSE_DEMO_SEED_ON_STARTUP` | `true` | Runs idempotent `DemoDataSeeder` on startup when demo mode is enabled. |
 | `SHELF_SENSE_CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:3000` | Must include `https://shelf-sense-wine.vercel.app` in production. |
+| `VITE_API_BASE_URL` | *(empty proxy)* | Operational backend URL for normal sign-in/register flows. |
+| `VITE_DEMO_API_BASE_URL` | *(empty)* | Dedicated demo backend URL for recruiter demo traffic (required whenever `VITE_API_BASE_URL` is set). |
 
 ---
 
-## 6. Deployment Instructions (Render + Vercel)
+## 6. Deployment Instructions (Option A: Isolated Render Services + Vercel)
 
-1. **Render Backend Service (`https://shelfsense-3icj.onrender.com`):**
-   - Deploy from `feature/recruiter-demo-access` (after PR review/merge to `main`).
-   - Set environment variables in the Render Dashboard:
-     - `SHELF_SENSE_DEMO_ENABLED=true`
-     - `SHELF_SENSE_DEMO_TOKEN_EXPIRATION=PT45M`
-     - `SHELF_SENSE_CORS_ALLOWED_ORIGINS=https://shelf-sense-wine.vercel.app,http://localhost:5173,http://localhost:3000`
-   - On first boot, `DemoSeedRunner` idempotently provisions `demo@shelfsense.local` and the sample dataset without affecting existing accounts or migrations.
-2. **Vercel Frontend (`https://shelf-sense-wine.vercel.app`):**
-   - Deploy updated `frontend/` build with `VITE_API_BASE_URL=https://shelfsense-3icj.onrender.com` (or configured API proxy).
-   - Verify `POST /api/v1/auth/demo` succeeds from the **Explore Live Demo →** button and that `DEMO MODE` banner appears.
+See **[DEMO_DEPLOYMENT.md](DEMO_DEPLOYMENT.md)** for complete step-by-step Render PostgreSQL, Render `demo`-profile web service, shared stateless ML service, and Vercel environment setup plus post-deploy verification checks.
 
 ---
 
-## 7. Security Limitations & Operational Notes
+## 7. Security & Operational Notes
 
-- **Shared Catalog Visibility:** Because `products`, `locations`, `inventory`, `transfers`, `purchase_orders`, `demand_forecasts`, and `replenishment_recommendations` are shared across the instance, running demo seeding in a single shared database adds the seeded demo catalog/operational items alongside any existing data in that environment.
+- **Physical Option A Isolation:** Running the dedicated `demo` Spring profile (`application-demo.yml` + `DemoProfileDatasourceValidator`) against its own PostgreSQL database eliminates cross-account visibility of shared operational tables (`products`, `locations`, `inventory`, `transfers`, `purchase_orders`, `demand_forecasts`, `replenishment_recommendations`) and rejects operational/demo JWT reuse across services.
+- **Dashboard Summary Scoping:** `DashboardController#summary` also scopes `activeReservations` via `countByAccountIdAndStatus` for standard `USER` sessions while returning global counts for `ADMIN` users.
 - **No Rate Limiting in Application Layer:** Render/edge rate limiting should be relied upon (or added at reverse proxy) if public abuse of `POST /api/v1/auth/demo` becomes a concern; demo tokens themselves are stateless and read-only.
 - **ML Cold Start:** If the Render ML service (`https://shelfsense-ml-api.onrender.com`) is asleep on first load, `GET /api/v1/forecasts/model-info` gracefully reports `UNAVAILABLE` while persisted `DEMO_SEED` forecasts and horizon charts remain fully explorable.

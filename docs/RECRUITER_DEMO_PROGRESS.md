@@ -2,7 +2,7 @@
 
 **Current Branch:** `feature/recruiter-demo-access`  
 **Base Commit:** `eead159` (`origin/main` — `Merge pull request #8 from nisatsama/fix/shelfsense-engineering-hardening`)  
-**Last Updated:** 2026-11-28
+**Last Updated:** 2026-11-29
 
 ---
 
@@ -25,7 +25,10 @@
 | **M4** | Frontend `AuthContext` demo integration, `LoginPage` `Explore Live Demo →` button, `Layout` `DEMO MODE` banner/badge & `Exit Demo`, read-only guards on all pages | **COMPLETED** | `6fb5f77` |
 | **M5 (Tests & Config)** | Expanded HTTP security & tamper/header-forgery tests, `.env.example` & `docker-compose.yml` demo configuration, full-stack verification | **COMPLETED** | `cd6e082` |
 | **M5 (Docs)** | Added `docs/RECRUITER_DEMO.md`, updated `README.md`, `docs/API.md`, `docs/ARCHITECTURE.md`, and finalized progress report | **COMPLETED** | `c5c7447` |
-| **Pre-Merge Fixes** | Guarded demo transfer/seeder against pre-existing stock, blocked password login for `demo@shelfsense.local`, restored `frontend/tsconfig.tsbuildinfo` to `origin/main`, added 5 backend integration tests | **COMPLETED** | Pending commit |
+| **Pre-Merge Fixes** | Guarded demo transfer/seeder against pre-existing stock, blocked password login for `demo@shelfsense.local`, restored `frontend/tsconfig.tsbuildinfo` to `origin/main`, added 5 backend integration tests | **COMPLETED** | `d6aae50` |
+| **Option A (Backend)** | Added `demo` Spring profile (`application-demo.yml`), fail-fast `DemoProfileDatasourceValidator`, `DashboardController` user-scoped reservation count, and `RecruiterDemoProfileIsolationTests` | **COMPLETED** | `d6d8c36` |
+| **Option A (Frontend)** | Routed normal sessions via `VITE_API_BASE_URL` (`shelfsense_token`) and demo sessions via `VITE_DEMO_API_BASE_URL` (`shelfsense_demo_token`, `shelfsense_auth_mode`) with Vitest isolation tests | **COMPLETED** | `c935931` |
+| **Option A (Docs)** | Added `docs/DEMO_DEPLOYMENT.md`, updated `.env.example`, `docs/RECRUITER_DEMO.md`, `docs/RECRUITER_DEMO_PROGRESS.md`, and `README.md` | **COMPLETED** | Pending commit |
 
 ---
 
@@ -33,16 +36,20 @@
 
 ### Backend
 - `src/main/resources/application.yml`
+- `src/main/resources/application-demo.yml`
 - `src/main/java/com/nisatsama/shelfsense/auth/AccountUserDetailsService.java`
 - `src/main/java/com/nisatsama/shelfsense/auth/DemoProperties.java`
 - `src/main/java/com/nisatsama/shelfsense/auth/DemoAuthService.java`
 - `src/main/java/com/nisatsama/shelfsense/auth/JwtTokenService.java`
 - `src/main/java/com/nisatsama/shelfsense/auth/AuthController.java`
 - `src/main/java/com/nisatsama/shelfsense/account/dto/AccountResponse.java`
+- `src/main/java/com/nisatsama/shelfsense/dashboard/DashboardController.java`
 - `src/main/java/com/nisatsama/shelfsense/security/CurrentAccountProvider.java`
 - `src/main/java/com/nisatsama/shelfsense/security/SecurityConfiguration.java`
 - `src/main/java/com/nisatsama/shelfsense/demo/DemoDataSeeder.java`
+- `src/main/java/com/nisatsama/shelfsense/demo/DemoProfileDatasourceValidator.java`
 - `src/main/java/com/nisatsama/shelfsense/demo/DemoSeedRunner.java`
+- `src/main/java/com/nisatsama/shelfsense/reservation/ReservationRepository.java`
 - `src/main/java/com/nisatsama/shelfsense/transfer/InventoryTransferRepository.java`
 - `src/main/java/com/nisatsama/shelfsense/procurement/PurchaseOrderRepository.java`
 - `src/main/java/com/nisatsama/shelfsense/forecast/DemandForecastRepository.java`
@@ -51,8 +58,10 @@
 - `src/test/java/com/nisatsama/shelfsense/RecruiterDemoAuthIntegrationTests.java`
 - `src/test/java/com/nisatsama/shelfsense/RecruiterDemoReadOnlySecurityIntegrationTests.java`
 - `src/test/java/com/nisatsama/shelfsense/RecruiterDemoProvisioningIntegrationTests.java`
+- `src/test/java/com/nisatsama/shelfsense/RecruiterDemoProfileIsolationTests.java`
 
 ### Frontend
+- `frontend/src/vite-env.d.ts`
 - `frontend/src/api/types.ts`
 - `frontend/src/api/client.ts`
 - `frontend/src/context/AuthContext.tsx`
@@ -73,6 +82,7 @@
 ### Infrastructure & Documentation
 - `.env.example`
 - `docker-compose.yml`
+- `docs/DEMO_DEPLOYMENT.md`
 - `docs/RECRUITER_DEMO.md`
 - `docs/RECRUITER_DEMO_PROGRESS.md`
 - `docs/API.md`
@@ -87,18 +97,18 @@ All automated test suites were executed after the final code/test edit:
 
 | Layer | Command | Result |
 |---|---|---|
-| **Backend (Java 21 / Spring Boot 4.1.1 / PostgreSQL 16)** | `.\mvnw.cmd clean test` | **79/79 PASSED** (`0` failures, `0` errors, `0` skipped) |
-| **Frontend Unit & Workflow Tests (Vitest)** | `cd frontend && npm test` | **19/19 PASSED** (`App.test.tsx`: 3, `Workflows.test.tsx`: 9, `RecruiterDemo.test.tsx`: 7) |
+| **Backend (Java 21 / Spring Boot 4.1.1 / PostgreSQL 16)** | `.\mvnw.cmd clean test` | **83/83 PASSED** (`0` failures, `0` errors, `0` skipped) |
+| **Frontend Unit & Workflow Tests (Vitest)** | `cd frontend && npm test` | **21/21 PASSED** (`App.test.tsx`: 3, `Workflows.test.tsx`: 9, `RecruiterDemo.test.tsx`: 9) |
 | **Frontend Production Build (TypeScript + Vite)** | `cd frontend && npm run build` | **PASSED** (`tsc -b && vite build`, bundle generated in `frontend/dist/`) |
-| **ML Service (Python / FastAPI / Pytest)** | `cd ml && python -m pytest tests -v` | **14/14 PASSED** (`test_unit.py`: 11, `test_integration.py`: 3) |
-| **Total Automated Tests** | — | **112/112 PASSED** |
+| **ML Service (Python / FastAPI / Pytest)** | `cd ml && .\.venv\Scripts\python.exe -m pytest tests -v` | **14/14 PASSED** (`test_unit.py`: 11, `test_integration.py`: 3) |
+| **Total Automated Tests** | — | **118/118 PASSED** |
 
 ---
 
 ## 5. Known Issues & Deployment Readiness
 
-- **Local vs Production Deployment:** All changes are implemented, tested, and committed on `feature/recruiter-demo-access`. The live production deployments on Vercel (`https://shelf-sense-wine.vercel.app`) and Render (`https://shelfsense-3icj.onrender.com`) have **not** been modified directly.
-- **Exact Next Steps for Deployment:**
+- **Local vs Production Deployment:** All Option A isolation code, tests, and documentation are implemented and committed on `feature/recruiter-demo-access`. Live production infrastructure on Vercel (`https://shelf-sense-wine.vercel.app`) and Render (`https://shelfsense-3icj.onrender.com`) has **not** been modified.
+- **Exact Next Steps for Option A Deployment (see `docs/DEMO_DEPLOYMENT.md`):**
   1. Review `feature/recruiter-demo-access` and merge into `main` via Pull Request.
-  2. On the Render backend service, set `SHELF_SENSE_DEMO_ENABLED=true` (and confirm `SHELF_SENSE_CORS_ALLOWED_ORIGINS` includes `https://shelf-sense-wine.vercel.app`).
-  3. Redeploy backend and frontend, then verify clicking **Explore Live Demo →** on `https://shelf-sense-wine.vercel.app/login`.
+  2. Provision a separate PostgreSQL database (`shelfsense-demo-db`) and separate Render Web Service (`SPRING_PROFILES_ACTIVE=demo`) with isolated `SHELF_SENSE_DEMO_DATASOURCE_*`, `SHELF_SENSE_DEMO_JWT_SECRET`, and `SHELF_SENSE_DEMO_ENABLED=true`, while keeping the operational backend at `SHELF_SENSE_DEMO_ENABLED=false`.
+  3. Set `VITE_API_BASE_URL` and `VITE_DEMO_API_BASE_URL` in Vercel and redeploy the frontend.

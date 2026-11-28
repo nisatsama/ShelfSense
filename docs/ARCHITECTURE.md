@@ -43,6 +43,7 @@ ShelfSense is a Retail Inventory Intelligence and Demand Forecasting Platform co
 3. **Security & Role-Based Access Control**:
    - Stateless JWT authentication (HS256, issuer & expiry validation) with BCrypt password hashing.
    - `EnabledAccountFilter` validates account active status on every request so disabled accounts cannot reuse previously issued JWTs.
+   - `DemoReadOnlyFilter` enforces strict read-only access (`GET`/`HEAD`/`OPTIONS` only, `/api/v1/accounts/**` denied) for server-signed `demo=true` JWTs issued via `POST /api/v1/auth/demo`, while `DemoDataSeeder` idempotently provisions an isolated `USER` demo account and sample operational dataset when `SHELF_SENSE_DEMO_ENABLED=true`.
    - `ADMIN` role gates catalog writes, stock adjustments, transfers, procurement, replenishment actions, and account management. `USER` accounts can browse operational views and manage only their own reservations (`account_id` ownership check).
 4. **Resilient ML Service Decoupling**:
    - Spring Boot communicates with the Python FastAPI service via `RestClient` with configurable connect/read timeouts (`shelfsense.ml.*`).

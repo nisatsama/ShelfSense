@@ -1,14 +1,17 @@
 # ShelfSense API Reference
 
 Base URL: `/api/v1`  
-Authentication: `Authorization: Bearer <jwt>` (except `/auth/login`, `/auth/register`, and `/actuator/health`).
+Authentication: `Authorization: Bearer <jwt>` (except `/auth/login`, `/auth/register`, `/auth/demo`, and `/actuator/health`).
+
+> **Demo Sessions:** Tokens issued by `POST /api/v1/auth/demo` carry `role=USER` and `demo=true`. `DemoReadOnlyFilter` permits only `GET`, `HEAD`, and `OPTIONS` (and rejects `/api/v1/accounts/**`), returning HTTP `403 FORBIDDEN` for all `POST`, `PUT`, `PATCH`, and `DELETE` requests.
 
 ## Authentication & Accounts
 | Method | Endpoint | Role | Description |
 |---|---|---|---|
 | `POST` | `/api/v1/auth/login` | Public | Authenticate with `loginIdentifier` & `password`; returns Bearer JWT |
+| `POST` | `/api/v1/auth/demo` | Public (opt-in) | Issue short-lived read-only Bearer JWT for `demo@shelfsense.local` when `SHELF_SENSE_DEMO_ENABLED=true` (returns `403` when disabled) |
 | `POST` | `/api/v1/auth/register` | Public | Self-register a `USER` account |
-| `GET` | `/api/v1/auth/me` | Authenticated | Current authenticated account profile |
+| `GET` | `/api/v1/auth/me` | Authenticated | Current authenticated account profile (includes `demo: boolean`) |
 | `GET` | `/api/v1/accounts` | `ADMIN` | List all accounts (without password hashes) |
 | `POST` | `/api/v1/accounts` | `ADMIN` | Create account with explicit role (`USER` or `ADMIN`) |
 | `PATCH` | `/api/v1/accounts/{id}/status` | `ADMIN` | Enable or disable an account |

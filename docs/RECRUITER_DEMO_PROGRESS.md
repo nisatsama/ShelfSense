@@ -8,54 +8,29 @@
 
 ## 1. Repository Audit Summary
 
-### Git State & Preservation
-- Local `main` was at `e8082dd` (39 commits behind `origin/main`) with untracked `.env`, `frontend/node_modules`, `frontend/dist`, `ml/.venv`, `ml/.pytest_cache`, and `ml/data/`.
-- `origin/main` (`eead159`) was fetched cleanly; `feature/recruiter-demo-access` was created directly from `origin/main` without modifying or discarding any local `main` commits or `.env` / data files.
-
-### Backend Architecture Findings
-- **Authentication (`auth` & `security`)**:
-  - `JwtTokenService` issues HS256 JWTs with `iss`, `sub`, `iat`, `exp`, and `role` (`USER` or `ADMIN`).
-  - `SecurityConfiguration` validates JWT signature, issuer, and expiry via Nimbus `JwtDecoder`, extracts `ROLE_<role>` via `JwtGrantedAuthoritiesConverter`, and runs `EnabledAccountFilter` after `AnonymousAuthenticationFilter` to verify account existence and `enabled = true` on every request.
-  - `V6__create_accounts.sql` enforces `CHECK (role IN ('ADMIN', 'USER'))`. Keeping the demo account (`demo@shelfsense.local`) as `USER` and identifying demo sessions via a server-signed `demo: true` JWT claim avoids breaking `V6` or role-based authorization.
-- **Endpoint Mutation Audit**:
-  - Public endpoints: `POST /api/v1/auth/login`, `POST /api/v1/auth/register`, `GET /actuator/health/**`.
-  - Ordinary `USER` write endpoints (MUST be blocked for demo JWTs):
-    - `POST /api/v1/reservations`
-    - `PUT /api/v1/reservations/{id}/confirm`
-    - `PUT /api/v1/reservations/{id}/release`
-    - `POST /api/v1/forecasts/generate`
-  - `ADMIN`-only endpoints (already require `ADMIN`, and will also be blocked for demo JWTs by method/path filter):
-    - `/api/v1/accounts/**` (all methods)
-    - `POST`/`PUT`/`PATCH`/`DELETE` on `/api/v1/products/**`, `/api/v1/locations/**`, `/api/v1/inventory/**`, `/api/v1/transfers/**`, `/api/v1/suppliers/**`, `/api/v1/purchase-orders/**`, `/api/v1/replenishment/**`.
-
-### Frontend Architecture Findings
-- `AuthContext` manages `shelfsense_token` in `localStorage`, calls `GET /api/v1/auth/me` on boot/login, exposes `user`, `token`, `loading`, `isAdmin`, `login`, `register`, `logout`, and listens to `shelfsense:unauthorized`.
-- `LoginPage` supports Sign In / Create Account tabs and redirects to `/` upon authentication.
-- `Layout` renders sidebar navigation (`Administration` hidden unless `isAdmin`) and `ProtectedRoute` guards `/` and `/admin` (`requireAdmin`).
-- `ReservationsPage` and `ForecastingPage` currently render mutation controls (`Reserve Stock`, `Confirm`, `Release`, `Generate Forecast`) for all users, including `USER`; the remaining pages gate admin buttons with `isAdmin`. All mutation controls must be hidden/disabled cleanly in demo mode.
-
-### Baseline Verification
-- **Frontend (`frontend`, Vitest):** `12/12` tests passed (`App.test.tsx`, `Workflows.test.tsx`).
-- **ML (`ml/tests`, Pytest):** `14/14` tests passed (`test_unit.py`, `test_integration.py`).
-- **Backend (`AuthenticationIntegrationTests`):** `5/5` tests passed against local Docker PostgreSQL (`localhost:5432`).
+- Local `main` (`e8082dd`) was preserved untouched along with untracked `.env`, `frontend/node_modules`, `frontend/dist`, `ml/.venv`, and `ml/data/`.
+- `feature/recruiter-demo-access` was branched cleanly from `origin/main` (`eead159`).
+- `V6__create_accounts.sql` enforces `CHECK (role IN ('ADMIN', 'USER'))`. Keeping `demo@shelfsense.local` as a standard `USER` account and identifying demo sessions via a server-signed HS256 `demo: true` JWT claim preserves full schema compatibility and RBAC integrity.
 
 ---
 
-## 2. Milestone Plan
+## 2. Completed Milestones
 
 | Milestone | Scope | Status | Commit SHA |
 |---|---|---|---|
 | **M0** | Repository audit, branch setup, and implementation plan | **COMPLETED** | `d1c8b92` |
 | **M1** | Backend demo authentication (`POST /api/v1/auth/demo`), config (`SHELF_SENSE_DEMO_ENABLED`), `JwtTokenService` `demo=true` claim, `/auth/me` `demo` flag | **COMPLETED** | `9b3f385` |
 | **M2** | Backend read-only security enforcement filter (`DemoReadOnlyFilter`) blocking `POST`/`PUT`/`PATCH`/`DELETE` and `/api/v1/accounts/**` for `demo=true` JWTs | **COMPLETED** | `f9d83f2` |
-| **M3** | Idempotent demo account (`demo@shelfsense.local`) and realistic sample data provisioning (`DemoDataSeeder`) preserving invariants & ledger | **COMPLETED** | `df44158` |
-| **M4** | Frontend `AuthContext` demo integration, `LoginPage` "Explore Live Demo →" button, `Layout` DEMO MODE banner/badge & Exit Demo, read-only guards on all pages | **COMPLETED** | Pending commit |
-| **M5** | Comprehensive backend & frontend tests, full suite verification (Backend, Frontend, ML), deployment readiness & documentation (`docs/RECRUITER_DEMO.md`, `README.md`, `docs/API.md`) | **PENDING** | — |
+| **M3** | Idempotent demo account (`demo@shelfsense.local`) and realistic sample data provisioning (`DemoDataSeeder`, `DemoSeedRunner`) preserving invariants & ledger | **COMPLETED** | `df44158` |
+| **M4** | Frontend `AuthContext` demo integration, `LoginPage` `Explore Live Demo →` button, `Layout` `DEMO MODE` banner/badge & `Exit Demo`, read-only guards on all pages | **COMPLETED** | `6fb5f77` |
+| **M5 (Tests & Config)** | Expanded HTTP security & tamper/header-forgery tests, `.env.example` & `docker-compose.yml` demo configuration, full-stack verification | **COMPLETED** | `cd6e082` |
+| **M5 (Docs)** | Added `docs/RECRUITER_DEMO.md`, updated `README.md`, `docs/API.md`, `docs/ARCHITECTURE.md`, and finalized progress report | **COMPLETED** | Pending final commit |
 
 ---
 
-## 3. Files Changed (So Far)
-- `docs/RECRUITER_DEMO_PROGRESS.md`
+## 3. Files Changed Across Branch
+
+### Backend
 - `src/main/resources/application.yml`
 - `src/main/java/com/nisatsama/shelfsense/auth/DemoProperties.java`
 - `src/main/java/com/nisatsama/shelfsense/auth/DemoAuthService.java`
@@ -64,16 +39,18 @@
 - `src/main/java/com/nisatsama/shelfsense/account/dto/AccountResponse.java`
 - `src/main/java/com/nisatsama/shelfsense/security/CurrentAccountProvider.java`
 - `src/main/java/com/nisatsama/shelfsense/security/SecurityConfiguration.java`
-- `src/test/java/com/nisatsama/shelfsense/RecruiterDemoAuthIntegrationTests.java`
-- `src/test/java/com/nisatsama/shelfsense/RecruiterDemoDisabledIntegrationTests.java`
-- `src/test/java/com/nisatsama/shelfsense/RecruiterDemoReadOnlySecurityIntegrationTests.java`
 - `src/main/java/com/nisatsama/shelfsense/demo/DemoDataSeeder.java`
 - `src/main/java/com/nisatsama/shelfsense/demo/DemoSeedRunner.java`
 - `src/main/java/com/nisatsama/shelfsense/transfer/InventoryTransferRepository.java`
 - `src/main/java/com/nisatsama/shelfsense/procurement/PurchaseOrderRepository.java`
 - `src/main/java/com/nisatsama/shelfsense/forecast/DemandForecastRepository.java`
 - `src/main/java/com/nisatsama/shelfsense/replenishment/ReplenishmentRecommendationRepository.java`
+- `src/test/java/com/nisatsama/shelfsense/RecruiterDemoDisabledIntegrationTests.java`
+- `src/test/java/com/nisatsama/shelfsense/RecruiterDemoAuthIntegrationTests.java`
+- `src/test/java/com/nisatsama/shelfsense/RecruiterDemoReadOnlySecurityIntegrationTests.java`
 - `src/test/java/com/nisatsama/shelfsense/RecruiterDemoProvisioningIntegrationTests.java`
+
+### Frontend
 - `frontend/src/api/types.ts`
 - `frontend/src/api/client.ts`
 - `frontend/src/context/AuthContext.tsx`
@@ -91,11 +68,35 @@
 - `frontend/src/pages/ReplenishmentPage.tsx`
 - `frontend/src/test/RecruiterDemo.test.tsx`
 
-## 4. Tests Executed
-- **M1 Targeted Backend Suite:** **15/15 PASSED** (`0` failures, `0` errors, `0` skipped).
-- **M2 Targeted Backend Suite:** **19/19 PASSED** (`0` failures, `0` errors, `0` skipped).
-- **M3 Demo Suite:** **11/11 PASSED** (`0` failures, `0` errors, `0` skipped).
-- **M4 Frontend Suite & Build** (`npm test` + `npm run build`): **19/19 Vitest PASSED**, `tsc -b && vite build` succeeded.
+### Infrastructure & Documentation
+- `.env.example`
+- `docker-compose.yml`
+- `docs/RECRUITER_DEMO.md`
+- `docs/RECRUITER_DEMO_PROGRESS.md`
+- `docs/API.md`
+- `docs/ARCHITECTURE.md`
+- `README.md`
 
-## 5. Known Issues & Next Steps
-- **Next Step:** Commit M4 (`feat(frontend): add one-click recruiter demo experience`), then execute **M5** (deployment config, documentation, and full end-to-end verification across Backend, Frontend, and ML).
+---
+
+## 4. Verification Results
+
+All automated test suites were executed after the final code/test edit:
+
+| Layer | Command | Result |
+|---|---|---|
+| **Backend (Java 21 / Spring Boot 4.1.1 / PostgreSQL 16)** | `.\mvnw.cmd clean test` | **74/74 PASSED** (`0` failures, `0` errors, `0` skipped) |
+| **Frontend Unit & Workflow Tests (Vitest)** | `cd frontend && npm test` | **19/19 PASSED** (`App.test.tsx`: 3, `Workflows.test.tsx`: 9, `RecruiterDemo.test.tsx`: 7) |
+| **Frontend Production Build (TypeScript + Vite)** | `cd frontend && npm run build` | **PASSED** (`tsc -b && vite build`, bundle generated in `frontend/dist/`) |
+| **ML Service (Python / FastAPI / Pytest)** | `PYTHONPATH=ml pytest ml/tests -v` | **14/14 PASSED** (`test_unit.py`: 11, `test_integration.py`: 3) |
+| **Total Automated Tests** | — | **107/107 PASSED** |
+
+---
+
+## 5. Known Issues & Deployment Readiness
+
+- **Local vs Production Deployment:** All changes are implemented, tested, and committed on `feature/recruiter-demo-access`. The live production deployments on Vercel (`https://shelf-sense-wine.vercel.app`) and Render (`https://shelfsense-3icj.onrender.com`) have **not** been modified directly.
+- **Exact Next Steps for Deployment:**
+  1. Review `feature/recruiter-demo-access` and merge into `main` via Pull Request.
+  2. On the Render backend service, set `SHELF_SENSE_DEMO_ENABLED=true` (and confirm `SHELF_SENSE_CORS_ALLOWED_ORIGINS` includes `https://shelf-sense-wine.vercel.app`).
+  3. Redeploy backend and frontend, then verify clicking **Explore Live Demo →** on `https://shelf-sense-wine.vercel.app/login`.

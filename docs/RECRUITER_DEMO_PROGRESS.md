@@ -24,7 +24,8 @@
 | **M3** | Idempotent demo account (`demo@shelfsense.local`) and realistic sample data provisioning (`DemoDataSeeder`, `DemoSeedRunner`) preserving invariants & ledger | **COMPLETED** | `df44158` |
 | **M4** | Frontend `AuthContext` demo integration, `LoginPage` `Explore Live Demo →` button, `Layout` `DEMO MODE` banner/badge & `Exit Demo`, read-only guards on all pages | **COMPLETED** | `6fb5f77` |
 | **M5 (Tests & Config)** | Expanded HTTP security & tamper/header-forgery tests, `.env.example` & `docker-compose.yml` demo configuration, full-stack verification | **COMPLETED** | `cd6e082` |
-| **M5 (Docs)** | Added `docs/RECRUITER_DEMO.md`, updated `README.md`, `docs/API.md`, `docs/ARCHITECTURE.md`, and finalized progress report | **COMPLETED** | Pending final commit |
+| **M5 (Docs)** | Added `docs/RECRUITER_DEMO.md`, updated `README.md`, `docs/API.md`, `docs/ARCHITECTURE.md`, and finalized progress report | **COMPLETED** | `c5c7447` |
+| **Pre-Merge Fixes** | Guarded demo transfer/seeder against pre-existing stock, blocked password login for `demo@shelfsense.local`, restored `frontend/tsconfig.tsbuildinfo` to `origin/main`, added 5 backend integration tests | **COMPLETED** | Pending commit |
 
 ---
 
@@ -32,6 +33,7 @@
 
 ### Backend
 - `src/main/resources/application.yml`
+- `src/main/java/com/nisatsama/shelfsense/auth/AccountUserDetailsService.java`
 - `src/main/java/com/nisatsama/shelfsense/auth/DemoProperties.java`
 - `src/main/java/com/nisatsama/shelfsense/auth/DemoAuthService.java`
 - `src/main/java/com/nisatsama/shelfsense/auth/JwtTokenService.java`
@@ -85,11 +87,11 @@ All automated test suites were executed after the final code/test edit:
 
 | Layer | Command | Result |
 |---|---|---|
-| **Backend (Java 21 / Spring Boot 4.1.1 / PostgreSQL 16)** | `.\mvnw.cmd clean test` | **74/74 PASSED** (`0` failures, `0` errors, `0` skipped) |
+| **Backend (Java 21 / Spring Boot 4.1.1 / PostgreSQL 16)** | `.\mvnw.cmd clean test` | **79/79 PASSED** (`0` failures, `0` errors, `0` skipped) |
 | **Frontend Unit & Workflow Tests (Vitest)** | `cd frontend && npm test` | **19/19 PASSED** (`App.test.tsx`: 3, `Workflows.test.tsx`: 9, `RecruiterDemo.test.tsx`: 7) |
 | **Frontend Production Build (TypeScript + Vite)** | `cd frontend && npm run build` | **PASSED** (`tsc -b && vite build`, bundle generated in `frontend/dist/`) |
-| **ML Service (Python / FastAPI / Pytest)** | `PYTHONPATH=ml pytest ml/tests -v` | **14/14 PASSED** (`test_unit.py`: 11, `test_integration.py`: 3) |
-| **Total Automated Tests** | — | **107/107 PASSED** |
+| **ML Service (Python / FastAPI / Pytest)** | `cd ml && python -m pytest tests -v` | **14/14 PASSED** (`test_unit.py`: 11, `test_integration.py`: 3) |
+| **Total Automated Tests** | — | **112/112 PASSED** |
 
 ---
 

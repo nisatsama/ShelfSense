@@ -155,4 +155,27 @@ class RecruiterDemoAuthIntegrationTests {
         assertThat(expiresAt).isAfter(before.plus(Duration.ofMinutes(44)));
         assertThat(expiresAt).isBefore(Instant.now().plus(Duration.ofMinutes(46)));
     }
+
+    @Test
+    void passwordLoginForDemoAccountIsExplicitlyRejectedWhileNormalUsersCanAuthenticate() throws Exception {
+        demoAccount.setPasswordHash(passwordEncoder.encode("KnownDemoPassword123!"));
+        accountRepository.saveAndFlush(demoAccount);
+
+        mvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"loginIdentifier\":\"demo@shelfsense.local\",\"password\":\"KnownDemoPassword123!\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("UNAUTHORIZED"));
+
+        mvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"loginIdentifier\":\"  DEMO@ShelfSense.LOCAL \",\"password\":\"KnownDemoPassword123!\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("UNAUTHORIZED"));
+
+        // Demo endpoint still works cleanly
+        mvc.perform(post("/api/v1/auth/demo"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty());
+    }
 }

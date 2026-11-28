@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,5 +46,18 @@ class RecruiterDemoDisabledIntegrationTests {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.status").value(403))
                 .andExpect(jsonPath("$.error").value("FORBIDDEN"));
+    }
+
+    @Test
+    void passwordLoginForDemoAccountIsAlsoRejectedWhenDemoIsDisabled() throws Exception {
+        Account demo = accountRepository.findByLoginIdentifier("demo@shelfsense.local").orElseThrow();
+        demo.setPasswordHash(passwordEncoder.encode("KnownDemoPassword123!"));
+        accountRepository.saveAndFlush(demo);
+
+        mvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"loginIdentifier\":\"demo@shelfsense.local\",\"password\":\"KnownDemoPassword123!\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("UNAUTHORIZED"));
     }
 }

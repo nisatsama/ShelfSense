@@ -1,5 +1,6 @@
 package com.nisatsama.shelfsense.dashboard;
 
+import com.nisatsama.shelfsense.account.Account;
 import com.nisatsama.shelfsense.forecast.DemandForecastRepository;
 import com.nisatsama.shelfsense.inventory.Inventory;
 import com.nisatsama.shelfsense.inventory.InventoryRepository;
@@ -11,6 +12,7 @@ import com.nisatsama.shelfsense.replenishment.ReplenishmentRecommendationReposit
 import com.nisatsama.shelfsense.replenishment.ReplenishmentStatus;
 import com.nisatsama.shelfsense.reservation.ReservationRepository;
 import com.nisatsama.shelfsense.reservation.ReservationStatus;
+import com.nisatsama.shelfsense.security.CurrentAccountProvider;
 import com.nisatsama.shelfsense.transfer.InventoryTransferRepository;
 import com.nisatsama.shelfsense.transfer.TransferStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,6 +35,7 @@ public class DashboardController {
     private final PurchaseOrderRepository purchaseOrderRepository;
     private final ReplenishmentRecommendationRepository replenishmentRepository;
     private final DemandForecastRepository forecastRepository;
+    private final CurrentAccountProvider currentAccountProvider;
 
     public DashboardController(
             ProductRepository productRepository,
@@ -42,7 +45,8 @@ public class DashboardController {
             InventoryTransferRepository transferRepository,
             PurchaseOrderRepository purchaseOrderRepository,
             ReplenishmentRecommendationRepository replenishmentRepository,
-            DemandForecastRepository forecastRepository
+            DemandForecastRepository forecastRepository,
+            CurrentAccountProvider currentAccountProvider
     ) {
         this.productRepository = productRepository;
         this.locationRepository = locationRepository;
@@ -52,6 +56,7 @@ public class DashboardController {
         this.purchaseOrderRepository = purchaseOrderRepository;
         this.replenishmentRepository = replenishmentRepository;
         this.forecastRepository = forecastRepository;
+        this.currentAccountProvider = currentAccountProvider;
     }
 
     @GetMapping("/summary")
@@ -73,7 +78,15 @@ public class DashboardController {
                 PurchaseOrderStatus.DRAFT, PurchaseOrderStatus.APPROVED,
                 PurchaseOrderStatus.ORDERED, PurchaseOrderStatus.PARTIALLY_RECEIVED
         ));
-        long activeReservations = reservationRepository.findByStatus(ReservationStatus.ACTIVE).size();
+        long activeReservations;
+        if (currentAccountProvider.hasAuthenticatedUser()) {
+            Account account = currentAccountProvider.requireCurrentAccount();
+            activeReservations = currentAccountProvider.isAdmin(account)
+                    ? reservationRepository.countByStatus(ReservationStatus.ACTIVE)
+                    : reservationRepository.countByAccountIdAndStatus(account.getId(), ReservationStatus.ACTIVE);
+        } else {
+            activeReservations = reservationRepository.countByStatus(ReservationStatus.ACTIVE);
+        }
 
         return new DashboardSummaryResponse(
                 productRepository.count(),

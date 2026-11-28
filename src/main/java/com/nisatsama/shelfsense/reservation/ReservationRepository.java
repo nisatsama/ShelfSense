@@ -22,6 +22,10 @@ public interface ReservationRepository
 
     List<Reservation> findByStatus(ReservationStatus status);
 
+    long countByStatus(ReservationStatus status);
+
+    long countByAccountIdAndStatus(Long accountId, ReservationStatus status);
+
     @EntityGraph(attributePaths = {"product", "location"})
     List<Reservation> findAllByOrderByCreatedAtDescIdDesc();
 

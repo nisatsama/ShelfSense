@@ -1,0 +1,22 @@
+spring:
+  datasource:
+    url: ${SHELF_SENSE_DEMO_DATASOURCE_URL:}
+    username: ${SHELF_SENSE_DEMO_DATASOURCE_USERNAME:}
+    password: ${SHELF_SENSE_DEMO_DATASOURCE_PASSWORD:}
+    driver-class-name: org.postgresql.Driver
+
+shelfsense:
+  security:
+    jwt:
+      issuer: ${SHELF_SENSE_DEMO_JWT_ISSUER:shelfsense-demo}
+      secret: ${SHELF_SENSE_DEMO_JWT_SECRET:}
+      expiration: ${SHELF_SENSE_JWT_EXPIRATION:PT1H}
+    cors:
+      allowed-origins: ${SHELF_SENSE_CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
+  ml:
+    base-url: ${SHELF_SENSE_ML_URL:http://localhost:8001}
+  demo:
+    enabled: ${SHELF_SENSE_DEMO_ENABLED:true}
+    seed-on-startup: ${SHELF_SENSE_DEMO_SEED_ON_STARTUP:true}
+    account-identifier: ${SHELF_SENSE_DEMO_ACCOUNT_IDENTIFIER:demo@shelfsense.local}
+    token-expiration: ${SHELF_SENSE_DEMO_TOKEN_EXPIRATION:PT45M}

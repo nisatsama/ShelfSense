@@ -1,5 +1,15 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { api } from '../api/client';
+import axios from 'axios';
+import {
+  api,
+  AuthMode,
+  AUTH_MODE_KEY,
+  DEMO_TOKEN_KEY,
+  NORMAL_TOKEN_KEY,
+  clearAuthStorage,
+  getDemoApiBaseUrl,
+  getStoredToken,
+} from '../api/client';
 import type { Account, LoginResponse } from '../api/types';
 
 interface AuthContextValue {
@@ -17,18 +27,18 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem('shelfsense_token'));
+  const [token, setToken] = useState<string | null>(() => getStoredToken());
   const [user, setUser] = useState<Account | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
 
   const logout = useCallback(() => {
-    localStorage.removeItem('shelfsense_token');
+    clearAuthStorage();
     setToken(null);
     setUser(null);
   }, []);
 
   const fetchMe = useCallback(async () => {
-    if (!localStorage.getItem('shelfsense_token')) {
+    if (!getStoredToken()) {
       setUser(null);
       setLoading(false);
       return;
@@ -53,8 +63,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => window.removeEventListener('shelfsense:unauthorized', onUnauth);
   }, [logout]);
 
-  const establishSession = async (accessToken: string) => {
-    localStorage.setItem('shelfsense_token', accessToken);
+  const establishSession = async (accessToken: string, mode: AuthMode) => {
+    clearAuthStorage();
+    localStorage.setItem(AUTH_MODE_KEY, mode);
+    localStorage.setItem(mode === 'demo' ? DEMO_TOKEN_KEY : NORMAL_TOKEN_KEY, accessToken);
     setToken(accessToken);
     try {
       const me = await api.get<Account>('/api/v1/auth/me');
@@ -68,7 +80,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = async (loginIdentifier: string, password: string) => {
     logout();
     const { data } = await api.post<LoginResponse>('/api/v1/auth/login', { loginIdentifier, password });
-    await establishSession(data.accessToken);
+    await establishSession(data.accessToken, 'normal');
   };
 
   const register = async (loginIdentifier: string, password: string) => {
@@ -79,8 +91,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const startDemo = async () => {
     logout();
-    const { data } = await api.post<LoginResponse>('/api/v1/auth/demo');
-    await establishSession(data.accessToken);
+    if (getDemoApiBaseUrl() === null) {
+      throw new Error('Live demo backend is not configured.');
+    }
+    try {
+      const { data } = await api.post<LoginResponse>('/api/v1/auth/demo');
+      await establishSession(data.accessToken, 'demo');
+    } catch (err) {
+      if (axios.isAxiosError(err) && !err.response) {
+        throw new Error('Live demo backend is currently unavailable. Please try again shortly.');
+      }
+      throw err;
+    }
   };
 
   const isDemo = Boolean(user?.demo);

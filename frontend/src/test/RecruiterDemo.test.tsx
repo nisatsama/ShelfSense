@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthProvider } from '../context/AuthContext';
@@ -12,7 +12,12 @@ import { TransfersPage } from '../pages/TransfersPage';
 import { ProcurementPage } from '../pages/ProcurementPage';
 import { ReplenishmentPage } from '../pages/ReplenishmentPage';
 import { LocationsPage } from '../pages/LocationsPage';
-import { api } from '../api/client';
+import {
+  api,
+  AUTH_MODE_KEY,
+  DEMO_TOKEN_KEY,
+  NORMAL_TOKEN_KEY,
+} from '../api/client';
 
 function renderApp(initialEntries: string[] = ['/login']) {
   return render(
@@ -68,9 +73,18 @@ function mockDemoAccountGet(extraHandler?: (url: string) => unknown) {
 }
 
 describe('Recruiter Live Demo Frontend Experience', () => {
+  const originalAdapter = api.defaults.adapter;
+
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    api.defaults.adapter = originalAdapter;
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    api.defaults.adapter = originalAdapter;
   });
 
   it('renders Explore Live Demo button in both login and register modes with supporting copy', async () => {
@@ -117,7 +131,9 @@ describe('Recruiter Live Demo Frontend Experience', () => {
       expect(screen.getByText('Operations Overview')).toBeInTheDocument();
     });
 
-    expect(localStorage.getItem('shelfsense_token')).toBe('demo-jwt-token');
+    expect(localStorage.getItem(DEMO_TOKEN_KEY)).toBe('demo-jwt-token');
+    expect(localStorage.getItem(NORMAL_TOKEN_KEY)).toBeNull();
+    expect(localStorage.getItem(AUTH_MODE_KEY)).toBe('demo');
     expect(screen.getAllByText('DEMO MODE').length).toBeGreaterThanOrEqual(1);
     expect(
       screen.getByText(/You are exploring a read-only demonstration environment\. Changes are disabled\./i)
@@ -140,11 +156,13 @@ describe('Recruiter Live Demo Frontend Experience', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent(/Live demo mode is currently disabled/i);
     });
-    expect(localStorage.getItem('shelfsense_token')).toBeNull();
+    expect(localStorage.getItem(DEMO_TOKEN_KEY)).toBeNull();
+    expect(localStorage.getItem(AUTH_MODE_KEY)).toBeNull();
   });
 
   it('blocks /admin route and supports Exit Demo logout and expired-token redirect on refresh', async () => {
-    localStorage.setItem('shelfsense_token', 'demo-jwt-token');
+    localStorage.setItem(DEMO_TOKEN_KEY, 'demo-jwt-token');
+    localStorage.setItem(AUTH_MODE_KEY, 'demo');
     mockDemoAccountGet();
 
     renderApp(['/admin']);
@@ -161,11 +179,14 @@ describe('Recruiter Live Demo Frontend Experience', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Explore Live Demo/i })).toBeInTheDocument();
     });
-    expect(localStorage.getItem('shelfsense_token')).toBeNull();
+    expect(localStorage.getItem(DEMO_TOKEN_KEY)).toBeNull();
+    expect(localStorage.getItem(NORMAL_TOKEN_KEY)).toBeNull();
+    expect(localStorage.getItem(AUTH_MODE_KEY)).toBeNull();
   });
 
   it('clears expired demo token on refresh and redirects to login', async () => {
-    localStorage.setItem('shelfsense_token', 'expired-demo-jwt');
+    localStorage.setItem(DEMO_TOKEN_KEY, 'expired-demo-jwt');
+    localStorage.setItem(AUTH_MODE_KEY, 'demo');
     vi.spyOn(api, 'get').mockRejectedValue({
       isAxiosError: true,
       response: { status: 401 },
@@ -176,7 +197,8 @@ describe('Recruiter Live Demo Frontend Experience', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Explore Live Demo/i })).toBeInTheDocument();
     });
-    expect(localStorage.getItem('shelfsense_token')).toBeNull();
+    expect(localStorage.getItem(DEMO_TOKEN_KEY)).toBeNull();
+    expect(localStorage.getItem(AUTH_MODE_KEY)).toBeNull();
   });
 
   it('does not leak demo mode when signing in as a regular user', async () => {
@@ -236,7 +258,8 @@ describe('Recruiter Live Demo Frontend Experience', () => {
   });
 
   it('disables or hides mutation controls while keeping tables visible in demo mode', async () => {
-    localStorage.setItem('shelfsense_token', 'demo-jwt');
+    localStorage.setItem(DEMO_TOKEN_KEY, 'demo-jwt');
+    localStorage.setItem(AUTH_MODE_KEY, 'demo');
     mockDemoAccountGet((url) => {
       if (url === '/api/v1/reservations') {
         return [
@@ -308,5 +331,155 @@ describe('Recruiter Live Demo Frontend Experience', () => {
       });
       rendered.unmount();
     }
+  });
+
+  it('routes demo traffic to VITE_DEMO_API_BASE_URL, persists selection across refresh, and routes normal login to VITE_API_BASE_URL', async () => {
+    vi.stubEnv('VITE_API_BASE_URL', 'https://app.shelfsense.test');
+    vi.stubEnv('VITE_DEMO_API_BASE_URL', 'https://demo.shelfsense.test');
+
+    const requests: Array<{ url?: string; baseURL?: string; auth?: string }> = [];
+    api.defaults.adapter = async (config) => {
+      requests.push({
+        url: config.url,
+        baseURL: config.baseURL,
+        auth: config.headers?.Authorization as string | undefined,
+      });
+      if (config.url === '/api/v1/auth/demo') {
+        return {
+          data: { accessToken: 'isolated-demo-jwt', tokenType: 'Bearer', expiresAt: '2026-11-29T02:00:00Z' },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        };
+      }
+      if (config.url === '/api/v1/auth/login') {
+        return {
+          data: { accessToken: 'normal-op-jwt', tokenType: 'Bearer', expiresAt: '2026-11-29T02:00:00Z' },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        };
+      }
+      if (config.url === '/api/v1/auth/me') {
+        const isDemoCall = config.baseURL === 'https://demo.shelfsense.test';
+        return {
+          data: {
+            id: isDemoCall ? 99 : 5,
+            loginIdentifier: isDemoCall ? 'demo@shelfsense.local' : 'operator@shelfsense.local',
+            role: 'USER',
+            enabled: true,
+            demo: isDemoCall,
+            createdAt: '',
+            updatedAt: '',
+          },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        };
+      }
+      if (config.url === '/api/v1/dashboard/summary') {
+        return {
+          data: {
+            totalProducts: 8,
+            totalLocations: 4,
+            totalInventoryUnits: 1200,
+            totalReservedUnits: 7,
+            totalAvailableUnits: 1193,
+            lowStockItems: 4,
+            criticalStockItems: 2,
+            activeReservations: 2,
+            pendingTransfers: 3,
+            pendingPurchaseOrders: 3,
+            pendingReplenishments: 3,
+            totalForecasts: 6,
+          },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        };
+      }
+      return { data: [], status: 200, statusText: 'OK', headers: {}, config };
+    };
+
+    const firstRender = renderApp(['/login']);
+    fireEvent.click(await screen.findByRole('button', { name: /Explore Live Demo/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Operations Overview')).toBeInTheDocument();
+    });
+    expect(requests.filter((r) => r.url === '/api/v1/auth/demo')[0]).toEqual({
+      url: '/api/v1/auth/demo',
+      baseURL: 'https://demo.shelfsense.test',
+      auth: undefined,
+    });
+    expect(requests.filter((r) => r.url === '/api/v1/auth/me')[0]).toEqual({
+      url: '/api/v1/auth/me',
+      baseURL: 'https://demo.shelfsense.test',
+      auth: 'Bearer isolated-demo-jwt',
+    });
+
+    // Simulate full page refresh while demo session is active
+    firstRender.unmount();
+    requests.length = 0;
+
+    const refreshRender = renderApp(['/']);
+    await waitFor(() => {
+      expect(screen.getByText('Operations Overview')).toBeInTheDocument();
+    });
+    expect(requests[0]).toEqual({
+      url: '/api/v1/auth/me',
+      baseURL: 'https://demo.shelfsense.test',
+      auth: 'Bearer isolated-demo-jwt',
+    });
+    expect(requests.some((r) => r.baseURL === 'https://app.shelfsense.test')).toBe(false);
+
+    // Exit Demo clears demo state and switches back cleanly to normal backend on login
+    fireEvent.click(screen.getAllByRole('button', { name: /Exit Demo/i })[0]);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Explore Live Demo/i })).toBeInTheDocument();
+    });
+    expect(localStorage.getItem(DEMO_TOKEN_KEY)).toBeNull();
+    expect(localStorage.getItem(AUTH_MODE_KEY)).toBeNull();
+
+    requests.length = 0;
+    fireEvent.change(screen.getByLabelText(/Email or Username/i), {
+      target: { value: 'operator@shelfsense.local' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'StrongPass123!' },
+    });
+    const signInButtons = screen.getAllByRole('button', { name: /Sign In/i });
+    fireEvent.click(signInButtons[signInButtons.length - 1]);
+
+    await waitFor(() => {
+      expect(screen.getByText('Operations Overview')).toBeInTheDocument();
+    });
+    expect(localStorage.getItem(NORMAL_TOKEN_KEY)).toBe('normal-op-jwt');
+    expect(localStorage.getItem(DEMO_TOKEN_KEY)).toBeNull();
+    expect(localStorage.getItem(AUTH_MODE_KEY)).toBe('normal');
+    expect(requests.some((r) => r.url === '/api/v1/auth/login' && r.baseURL === 'https://app.shelfsense.test')).toBe(true);
+    expect(requests.some((r) => r.url === '/api/v1/auth/me' && r.baseURL === 'https://app.shelfsense.test' && r.auth === 'Bearer normal-op-jwt')).toBe(true);
+    expect(requests.some((r) => r.baseURL === 'https://demo.shelfsense.test')).toBe(false);
+    refreshRender.unmount();
+  });
+
+  it('fails clearly without calling operational backend when VITE_API_BASE_URL is set but VITE_DEMO_API_BASE_URL is missing', async () => {
+    vi.stubEnv('VITE_API_BASE_URL', 'https://app.shelfsense.test');
+    vi.stubEnv('VITE_DEMO_API_BASE_URL', '');
+
+    const adapterSpy = vi.fn();
+    api.defaults.adapter = adapterSpy as never;
+
+    renderApp(['/login']);
+    fireEvent.click(await screen.findByRole('button', { name: /Explore Live Demo/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/Live demo backend is not configured\./i);
+    });
+    expect(adapterSpy).not.toHaveBeenCalled();
+    expect(localStorage.getItem(DEMO_TOKEN_KEY)).toBeNull();
   });
 });

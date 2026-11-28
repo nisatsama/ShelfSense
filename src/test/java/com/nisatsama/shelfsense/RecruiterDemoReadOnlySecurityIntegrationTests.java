@@ -266,6 +266,40 @@ class RecruiterDemoReadOnlySecurityIntegrationTests {
                         .header("Authorization", "Bearer " + demoToken))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error").value("FORBIDDEN"));
+
+        mvc.perform(patch("/api/v1/products/" + product.getId())
+                        .header("Authorization", "Bearer " + demoToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("FORBIDDEN"));
+
+        mvc.perform(post("/api/v1/auth/register")
+                        .header("Authorization", "Bearer " + demoToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"loginIdentifier\":\"attacker@example.com\",\"password\":\"StrongPass123!\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("FORBIDDEN"));
+    }
+
+    @Test
+    void forgedDemoHeadersQueryParamsAndTamperedTokensCannotBypassSecurity() throws Exception {
+        // Forged headers/params on normal USER session do not grant or coerce demo state
+        mvc.perform(get("/api/v1/auth/me?demo=true")
+                        .header("Authorization", "Bearer " + normalUserToken)
+                        .header("X-Demo", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.demo").value(false));
+
+        // Tampered or malformed demo token is rejected with 401
+        String tampered = demoToken.substring(0, demoToken.length() - 2) + "aa";
+        mvc.perform(get("/api/v1/products")
+                        .header("Authorization", "Bearer " + tampered))
+                .andExpect(status().isUnauthorized());
+
+        mvc.perform(get("/api/v1/products")
+                        .header("Authorization", "Bearer invalid-demo-token"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

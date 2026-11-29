@@ -341,7 +341,9 @@ def test_feature_construction_matches_preprocessing_formulas() -> None:
     # Constant-price SKU gets price_rel_mean == 1.0 regardless of catalog price level
     assert compute_price_rel_mean(29.95, None) == 1.0
     assert compute_price_rel_mean(4.50, None) == 1.0
+    # Variable-price SKU uses historical_mean_price or recent_daily_prices without clipping distortion
     assert compute_price_rel_mean(3.00, 6.00) == pytest.approx(0.5)
+    assert compute_price_rel_mean(2.70, None, [4.00, 5.00]) == pytest.approx(2.70 / 4.50)
 
     row = build_step_features(
         history=buf_60,
@@ -352,6 +354,7 @@ def test_feature_construction_matches_preprocessing_formulas() -> None:
         store_code=2,
         state_code=0,
         location_mapped=True,
+        has_event=1,
     )
 
     assert list(row.keys()) == FEATURE_COLUMNS
@@ -366,7 +369,7 @@ def test_feature_construction_matches_preprocessing_formulas() -> None:
     assert row["rstd_28"] == pytest.approx(float(shifted.rolling(28).std().iloc[idx]))
     assert row["wday"] == 1
     assert row["is_weekend"] == 1
-    assert row["has_event"] == 0
+    assert row["has_event"] == 1
     assert row["snap_active"] == 1
     assert row["price_rel_mean"] == 1.0
 

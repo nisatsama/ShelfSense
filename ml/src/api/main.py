@@ -27,7 +27,20 @@ class ForecastRequest(BaseModel):
     historical_mean_price: Optional[float] = Field(
         default=None,
         gt=0.0,
-        description="Optional per-SKU historical mean sell price; defaults to sell_price so steady-price SKUs get price_rel_mean=1.0 matching preprocess.py.",
+        description=(
+            "Optional per-SKU historical mean sell price matching preprocess.py (_train_price_mean). "
+            "When omitted (alongside recent_daily_prices), assumes constant SKU price (price_rel_mean=1.0)."
+        ),
+    )
+    recent_daily_prices: Optional[List[float]] = Field(
+        default=None,
+        max_length=365,
+        description="Optional per-day historical prices used to derive historical_mean_price for variable-price SKUs.",
+    )
+    event_dates: List[date] = Field(
+        default_factory=list,
+        max_length=365,
+        description="Optional scheduled retail event dates (sets has_event=1 when matching target_date; omitted -> 0).",
     )
     recent_daily_sales: List[float] = Field(default_factory=list, max_length=365)
     start_date: Optional[date] = None
@@ -38,6 +51,16 @@ class ForecastRequest(BaseModel):
         for v in values:
             if not np.isfinite(v) or v < 0:
                 raise ValueError("recent_daily_sales must contain finite non-negative numbers")
+        return values
+
+    @field_validator("recent_daily_prices")
+    @classmethod
+    def validate_non_negative_prices(cls, values: Optional[List[float]]) -> Optional[List[float]]:
+        if values is None:
+            return None
+        for v in values:
+            if not np.isfinite(v) or v < 0:
+                raise ValueError("recent_daily_prices must contain finite non-negative numbers")
         return values
 
 
@@ -130,17 +153,28 @@ def _m5_wday(dt: date) -> int:
     return ((dt.weekday() + 2) % 7) + 1
 
 
-def compute_price_rel_mean(sell_price: float, historical_mean_price: Optional[float]) -> float:
+def compute_price_rel_mean(
+    sell_price: float,
+    historical_mean_price: Optional[float],
+    recent_daily_prices: Optional[List[float]] = None,
+) -> float:
     """Compute per-SKU relative price consistent with preprocess.py (_train_price_mean baseline).
 
-    When per-SKU historical mean price is absent at inference time, a SKU priced at its
-    regular catalog price has historical mean == sell_price (ratio = 1.0), avoiding bias
-    from comparing high-priced items against the global M5 catalog median price.
+    For variable-price SKUs, supply historical_mean_price or recent_daily_prices to compute
+    sell_price / historical_mean. When callers provide only scalar sell_price without price history,
+    this falls back to a constant-price assumption (1.0) rather than fabricating historical prices.
     """
-    baseline_price = historical_mean_price if (historical_mean_price is not None and historical_mean_price > 0) else sell_price
-    if baseline_price <= 0:
+    baseline_price: Optional[float] = None
+    if historical_mean_price is not None and historical_mean_price > 0:
+        baseline_price = float(historical_mean_price)
+    elif recent_daily_prices:
+        positive_prices = [float(p) for p in recent_daily_prices if np.isfinite(p) and p > 0]
+        if positive_prices:
+            baseline_price = float(np.mean(positive_prices))
+
+    if baseline_price is None or baseline_price <= 0:
         return 1.0
-    return float(np.clip(sell_price / baseline_price, 0.25, 4.0))
+    return float(sell_price / baseline_price)
 
 
 def prepare_history_buffer(recent_daily_sales: List[float]) -> List[float]:
@@ -165,11 +199,14 @@ def build_step_features(
     store_code: int,
     state_code: int,
     location_mapped: bool,
+    has_event: int = 0,
 ) -> Dict[str, Any]:
     """Construct the exact 20-feature dictionary matching ml/src/data/preprocess.py conventions.
 
-    Limitation: Online inference requests do not receive retail holiday/event calendars,
-    so has_event is deterministically set to 0 (no-event baseline) rather than inventing events.
+    Parity notes:
+    - has_event equals 1 only when target_date is explicitly supplied in event_dates; otherwise 0
+      (non-event day assumption, without fabricating promotional events).
+    - snap_active uses day_of_month <= 10 for known M5 stores (exact for CA, heuristic for TX/WI).
     """
     wday = _m5_wday(target_date)
     # SNAP benefit distribution is state-specific; only apply to known US M5 state locations
@@ -188,7 +225,7 @@ def build_step_features(
         "month": target_date.month,
         "day_of_month": target_date.day,
         "is_weekend": 1 if wday in (1, 2) else 0,
-        "has_event": 0,
+        "has_event": int(1 if has_event else 0),
         "snap_active": snap_active,
         "sell_price": float(sell_price),
         "price_rel_mean": float(price_rel_mean),
@@ -230,7 +267,8 @@ def _predict_single(req: ForecastRequest) -> ForecastResponse:
 
     median_price = float(pre.get("median_sell_price", 5.0))
     sell_price = float(req.sell_price) if (req.sell_price is not None and req.sell_price > 0) else median_price
-    price_rel_mean = compute_price_rel_mean(sell_price, req.historical_mean_price)
+    price_rel_mean = compute_price_rel_mean(sell_price, req.historical_mean_price, req.recent_daily_prices)
+    event_date_set = set(req.event_dates or [])
 
     history = prepare_history_buffer(req.recent_daily_sales)
 
@@ -248,6 +286,7 @@ def _predict_single(req: ForecastRequest) -> ForecastResponse:
             store_code=store_code,
             state_code=state_code,
             location_mapped=location_mapped,
+            has_event=1 if target_date in event_date_set else 0,
         )
         X_step = pd.DataFrame([[row[c] for c in feature_cols]], columns=feature_cols)
         pred = float(np.clip(registry.model.predict(X_step)[0], 0.0, None))

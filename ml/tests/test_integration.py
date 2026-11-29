@@ -133,3 +133,114 @@ def test_processed_features_temporal_integrity() -> None:
     assert train_max < val_min, "Train period must strictly precede validation period."
     assert val_max < test_min, "Validation period must strictly precede test period."
     assert not df[FEATURE_COLUMNS].isna().any().any(), "Feature columns must not contain NaNs."
+
+
+@pytest.mark.integration
+def test_real_model_variable_price_and_event_parity() -> None:
+    """Verifies real trained model behavior for variable-price SKUs and calendar event flags."""
+    from datetime import date, timedelta
+
+    registry.load()
+    assert registry.is_ready is True
+
+    sales_hist = [float((i % 7) + 2) for i in range(28)]
+    start_dt = date(2026, 4, 1)
+
+    # 1. Variable-price SKU: promotion (price < historical mean) vs hike (price > mean) vs omitted history
+    res_promo = forecast(
+        ForecastRequest(
+            product_id="FOODS_3_090",
+            store_id="CA_1",
+            category="FOODS",
+            horizon_days=7,
+            sell_price=2.80,
+            historical_mean_price=4.20,
+            recent_daily_sales=sales_hist,
+            start_date=start_dt,
+        )
+    )
+    res_via_price_series = forecast(
+        ForecastRequest(
+            product_id="FOODS_3_090",
+            store_id="CA_1",
+            category="FOODS",
+            horizon_days=7,
+            sell_price=2.80,
+            recent_daily_prices=[4.20] * 28,
+            recent_daily_sales=sales_hist,
+            start_date=start_dt,
+        )
+    )
+    res_no_price_hist = forecast(
+        ForecastRequest(
+            product_id="FOODS_3_090",
+            store_id="CA_1",
+            category="FOODS",
+            horizon_days=7,
+            sell_price=2.80,
+            recent_daily_sales=sales_hist,
+            start_date=start_dt,
+        )
+    )
+
+    assert res_promo.daily_predictions == res_via_price_series.daily_predictions
+    assert res_promo.predicted_total_demand != res_no_price_hist.predicted_total_demand
+
+    # 2. Event dates: explicit event_dates toggles has_event=1 on matching day vs omitted -> 0
+    event_day = start_dt + timedelta(days=2)
+    res_event = forecast(
+        ForecastRequest(
+            product_id="FOODS_3_090",
+            store_id="CA_1",
+            category="FOODS",
+            horizon_days=7,
+            sell_price=4.20,
+            historical_mean_price=4.20,
+            event_dates=[event_day],
+            recent_daily_sales=sales_hist,
+            start_date=start_dt,
+        )
+    )
+    res_no_event = forecast(
+        ForecastRequest(
+            product_id="FOODS_3_090",
+            store_id="CA_1",
+            category="FOODS",
+            horizon_days=7,
+            sell_price=4.20,
+            historical_mean_price=4.20,
+            recent_daily_sales=sales_hist,
+            start_date=start_dt,
+        )
+    )
+    assert res_event.daily_predictions[0] == res_no_event.daily_predictions[0]
+    assert res_event.daily_predictions[1] == res_no_event.daily_predictions[1]
+    assert res_event.daily_predictions[2] != res_no_event.daily_predictions[2]
+
+    # 3. Direct M5 dataset row parity (when m5_features.pkl is present)
+    features_path = PROCESSED_DIR / "m5_features.pkl"
+    if features_path.exists():
+        from src.api.main import build_step_features
+
+        df = pd.read_pickle(features_path)
+        ev_candidates = df[(df["split"] == "val") & (df["has_event"] == 1) & (df["state_id"] == "CA")]
+        if not ev_candidates.empty:
+            row = ev_candidates.iloc[0]
+            sid = row["id"]
+            series_df = df[df["id"] == sid].sort_values("day_num")
+            idx_pos = series_df.index.get_loc(ev_candidates.index[0])
+            if idx_pos >= 28:
+                hist_28 = series_df.iloc[idx_pos - 28 : idx_pos]["sales"].astype(float).tolist()
+                feat = build_step_features(
+                    history=hist_28,
+                    target_date=pd.Timestamp(row["date"]).date(),
+                    sell_price=float(row["sell_price"]),
+                    price_rel_mean=float(row["price_rel_mean"]),
+                    cat_code=int(row["cat_code"]),
+                    store_code=int(row["store_code"]),
+                    state_code=int(row["state_code"]),
+                    location_mapped=True,
+                    has_event=1,
+                )
+                for col in FEATURE_COLUMNS:
+                    assert feat[col] == pytest.approx(float(row[col]), rel=1e-5, abs=1e-5), f"Mismatch in {col}"

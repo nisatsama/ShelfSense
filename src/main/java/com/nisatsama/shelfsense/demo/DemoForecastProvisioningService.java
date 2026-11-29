@@ -107,13 +107,35 @@ public class DemoForecastProvisioningService {
         }
 
         List<SeriesTarget> storeTargets = selectStoreTargets(allPairs, productsById, locationsById);
-        List<SeriesTarget> missingBaselines = storeTargets.stream()
-                .limit(TARGET_BASELINE_SERIES)
-                .filter(t -> !existingKeys.contains(t.product().getId() + ":" + t.location().getId() + ":" + BASELINE_SOURCE))
+
+        // Stratified selection policy:
+        // 1. Select up to TARGET_ML_SERIES (60) series balanced across all retail categories and store locations.
+        // 2. Select up to TARGET_BASELINE_SERIES (8) strictly disjoint series (never overlapping ML pairs)
+        //    so STATISTICAL_BASELINE benchmarks remain separate and deduplicated from ML_SERVICE predictions.
+        List<SeriesTarget> selectedMlTargets = selectBalancedTargets(
+                storeTargets,
+                TARGET_ML_SERIES,
+                existingKeys,
+                BASELINE_SOURCE,
+                Set.of()
+        );
+        Set<String> selectedMlPairKeys = selectedMlTargets.stream()
+                .map(DemoForecastProvisioningService::pairKey)
+                .collect(Collectors.toSet());
+
+        List<SeriesTarget> selectedBaselineTargets = selectBalancedTargets(
+                storeTargets,
+                TARGET_BASELINE_SERIES,
+                existingKeys,
+                ML_SOURCE,
+                selectedMlPairKeys
+        );
+
+        List<SeriesTarget> missingBaselines = selectedBaselineTargets.stream()
+                .filter(t -> !existingKeys.contains(pairKey(t) + ":" + BASELINE_SOURCE))
                 .toList();
-        List<SeriesTarget> missingMl = storeTargets.stream()
-                .limit(TARGET_ML_SERIES)
-                .filter(t -> !existingKeys.contains(t.product().getId() + ":" + t.location().getId() + ":" + ML_SOURCE))
+        List<SeriesTarget> missingMl = selectedMlTargets.stream()
+                .filter(t -> !existingKeys.contains(pairKey(t) + ":" + ML_SOURCE))
                 .toList();
 
         Map<String, List<Double>> recentBySeries = (!missingBaselines.isEmpty() || !missingMl.isEmpty())
@@ -157,6 +179,12 @@ public class DemoForecastProvisioningService {
 
             try {
                 List<MlServiceClient.MlPredictionResult> results = mlServiceClient.predictBatch(payloads);
+                if (results == null || results.size() != chunk.size()) {
+                    throw new MlServiceUnavailableException(
+                            "ML batch service returned incomplete predictions (expected "
+                                    + chunk.size() + ", got " + (results == null ? 0 : results.size()) + ")."
+                    );
+                }
                 LocalDateTime generatedAt = LocalDateTime.now(clock);
                 List<DemandForecast> toSave = new ArrayList<>(chunk.size());
                 for (int i = 0; i < chunk.size(); i++) {
@@ -189,14 +217,77 @@ public class DemoForecastProvisioningService {
             Map<Long, Location> locationsById
     ) {
         List<SeriesTarget> targets = new ArrayList<>();
+        Set<String> seenPairs = new HashSet<>();
         for (DemandObservationRepository.SeriesPairProjection pair : pairs) {
             Product p = productsById.get(pair.getProductId());
             Location l = locationsById.get(pair.getLocationId());
             if (p != null && l != null && l.getType() == LocationType.STORE) {
-                targets.add(new SeriesTarget(p, l));
+                String key = p.getId() + ":" + l.getId();
+                if (seenPairs.add(key)) {
+                    targets.add(new SeriesTarget(p, l));
+                }
             }
         }
         return targets;
+    }
+
+    /**
+     * Deterministically selects up to {@code targetCount} store targets balanced across all product
+     * categories and store locations, excluding pairs claimed by an alternate source or excluded set.
+     */
+    private List<SeriesTarget> selectBalancedTargets(
+            List<SeriesTarget> candidates,
+            int targetCount,
+            Set<String> existingKeys,
+            String conflictingSource,
+            Set<String> excludedPairKeys
+    ) {
+        List<SeriesTarget> eligible = candidates.stream()
+                .filter(t -> !excludedPairKeys.contains(pairKey(t)))
+                .filter(t -> !existingKeys.contains(pairKey(t) + ":" + conflictingSource))
+                .sorted(java.util.Comparator
+                        .comparing((SeriesTarget t) -> t.product().getCategory())
+                        .thenComparing(t -> t.location().getCode())
+                        .thenComparing(t -> t.product().getId()))
+                .toList();
+
+        List<SeriesTarget> chosen = new ArrayList<>(Math.min(targetCount, eligible.size()));
+        Set<String> pickedKeys = new HashSet<>();
+        Map<String, Integer> categoryCounts = new HashMap<>();
+        Map<String, Integer> storeCounts = new HashMap<>();
+
+        while (chosen.size() < targetCount && pickedKeys.size() < eligible.size()) {
+            SeriesTarget best = null;
+            int bestCatCount = Integer.MAX_VALUE;
+            int bestStoreCount = Integer.MAX_VALUE;
+
+            for (SeriesTarget candidate : eligible) {
+                String key = pairKey(candidate);
+                if (pickedKeys.contains(key)) {
+                    continue;
+                }
+                int catCount = categoryCounts.getOrDefault(candidate.product().getCategory(), 0);
+                int storeCount = storeCounts.getOrDefault(candidate.location().getCode(), 0);
+                if (catCount < bestCatCount || (catCount == bestCatCount && storeCount < bestStoreCount)) {
+                    best = candidate;
+                    bestCatCount = catCount;
+                    bestStoreCount = storeCount;
+                }
+            }
+
+            if (best == null) {
+                break;
+            }
+            chosen.add(best);
+            pickedKeys.add(pairKey(best));
+            categoryCounts.merge(best.product().getCategory(), 1, Integer::sum);
+            storeCounts.merge(best.location().getCode(), 1, Integer::sum);
+        }
+        return chosen;
+    }
+
+    private static String pairKey(SeriesTarget target) {
+        return target.product().getId() + ":" + target.location().getId();
     }
 
     private void seedStatisticalBaselines(

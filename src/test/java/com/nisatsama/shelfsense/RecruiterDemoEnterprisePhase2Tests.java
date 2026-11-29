@@ -140,13 +140,58 @@ class RecruiterDemoEnterprisePhase2Tests {
         assertThat(goodsReceiptRepository.count()).isBetween(15L, 35L);
         assertThat(replenishmentRepository.count()).isBetween(30L, 60L);
 
-        // Historical demand: 140 series * 210 days = 29,400 observations
-        assertThat(observationRepository.count()).isGreaterThanOrEqualTo(29_400L);
+        // Historical demand: 140 series * 210 days = 29,400 observations balanced across all 4 stores and 6 categories
+        assertThat(observationRepository.count()).isEqualTo(29_400L);
+        var distinctSeries = observationRepository.findDistinctSeriesPairs();
+        assertThat(distinctSeries).hasSize(140);
+        Map<Long, com.nisatsama.shelfsense.product.Product> productsById = productRepository.findAll().stream()
+                .collect(java.util.stream.Collectors.toMap(com.nisatsama.shelfsense.product.Product::getId, java.util.function.Function.identity()));
+        Map<Long, com.nisatsama.shelfsense.location.Location> locationsById = locationRepository.findAll().stream()
+                .collect(java.util.stream.Collectors.toMap(com.nisatsama.shelfsense.location.Location::getId, java.util.function.Function.identity()));
+        Map<String, Long> obsByStore = distinctSeries.stream()
+                .collect(java.util.stream.Collectors.groupingBy(p -> locationsById.get(p.getLocationId()).getCode(), java.util.stream.Collectors.counting()));
+        Map<String, Long> obsByCat = distinctSeries.stream()
+                .collect(java.util.stream.Collectors.groupingBy(p -> productsById.get(p.getProductId()).getCategory(), java.util.stream.Collectors.counting()));
+        assertThat(obsByStore).containsOnlyKeys("CA_1", "CA_2", "CA_3", "TX_1");
+        assertThat(obsByStore.values()).allSatisfy(cnt -> assertThat(cnt).isEqualTo(35L));
+        assertThat(obsByCat).containsOnlyKeys("GROCERY", "BEVERAGES", "PERSONAL_CARE", "HOUSEHOLD", "ELECTRONICS", "STATIONERY");
+        assertThat(obsByCat.values()).allSatisfy(cnt -> assertThat(cnt).isGreaterThanOrEqualTo(20L));
+        distinctSeries.forEach(p -> assertThat(inventoryRepository.findByProductIdAndLocationId(p.getProductId(), p.getLocationId())).isPresent());
 
-        // Real ML forecasts persisted from MlServiceClient batch calls
-        long mlCount = forecastRepository.countBySource(DemoForecastProvisioningService.ML_SOURCE);
-        assertThat(mlCount).isGreaterThanOrEqualTo(60L);
-        assertThat(forecastRepository.countBySource(DemoForecastProvisioningService.BASELINE_SOURCE)).isGreaterThanOrEqualTo(8L);
+        // Real ML forecasts: 60 ML_SERVICE across all 6 categories & 4 stores + 8 disjoint STATISTICAL_BASELINE
+        List<DemandForecast> allForecasts = forecastRepository.findAll();
+        List<DemandForecast> mlForecasts = allForecasts.stream()
+                .filter(f -> DemoForecastProvisioningService.ML_SOURCE.equals(f.getSource()))
+                .toList();
+        List<DemandForecast> baselineForecasts = allForecasts.stream()
+                .filter(f -> DemoForecastProvisioningService.BASELINE_SOURCE.equals(f.getSource()))
+                .toList();
+        assertThat(mlForecasts).hasSize(60);
+        assertThat(baselineForecasts).hasSize(8);
+
+        Map<String, Long> mlByCat = mlForecasts.stream()
+                .collect(java.util.stream.Collectors.groupingBy(f -> f.getProduct().getCategory(), java.util.stream.Collectors.counting()));
+        Map<String, Long> mlByStore = mlForecasts.stream()
+                .collect(java.util.stream.Collectors.groupingBy(f -> f.getLocation().getCode(), java.util.stream.Collectors.counting()));
+        assertThat(mlByCat).containsOnlyKeys("GROCERY", "BEVERAGES", "PERSONAL_CARE", "HOUSEHOLD", "ELECTRONICS", "STATIONERY");
+        assertThat(mlByCat.values()).allSatisfy(cnt -> assertThat(cnt).isEqualTo(10L));
+        assertThat(mlByStore).containsOnlyKeys("CA_1", "CA_2", "CA_3", "TX_1");
+        assertThat(mlByStore.values()).allSatisfy(cnt -> assertThat(cnt).isEqualTo(15L));
+
+        java.util.Set<String> mlPairKeys = mlForecasts.stream()
+                .map(f -> f.getProduct().getId() + ":" + f.getLocation().getId())
+                .collect(java.util.stream.Collectors.toSet());
+        java.util.Set<String> baselinePairKeys = baselineForecasts.stream()
+                .map(f -> f.getProduct().getId() + ":" + f.getLocation().getId())
+                .collect(java.util.stream.Collectors.toSet());
+        assertThat(mlPairKeys).hasSize(60);
+        assertThat(baselinePairKeys).hasSize(8);
+        assertThat(mlPairKeys).doesNotContainAnyElementsOf(baselinePairKeys);
+
+        // Repeat seeding remains strictly idempotent
+        demoDataSeeder.seedDemoData();
+        assertThat(observationRepository.count()).isEqualTo(29_400L);
+        assertThat(forecastRepository.count()).isEqualTo(68L);
 
         // Ledger integrity across every inventory record
         for (Inventory inv : inventoryRepository.findAll()) {
@@ -158,9 +203,23 @@ class RecruiterDemoEnterprisePhase2Tests {
             assertThat(inv.getReserved()).isBetween(0, inv.getOnHand());
         }
 
-        // Enriched replenishments include preferred suppliers and forecast links
+        // Enriched replenishments include preferred suppliers, forecast links, and strict business-rule invariants
         List<ReplenishmentRecommendation> recs = replenishmentRepository.findAllByOrderByUpdatedAtDescIdDesc();
         assertThat(recs).anyMatch(r -> r.getPreferredSupplier() != null && r.getForecastId() != null);
+        assertThat(recs).allSatisfy(r -> {
+            assertThat(r.getRecommendedQuantity()).isPositive();
+            assertThat(r.getAvailableStock()).isEqualTo(r.getCurrentOnHand() - r.getReservedStock());
+            assertThat(r.getIncomingStock()).isEqualTo(r.getIncomingPoQuantity() + r.getIncomingTransferQuantity());
+            int effectiveStock = r.getAvailableStock() + r.getIncomingStock();
+            assertThat(effectiveStock).isLessThan(r.getTargetStock());
+            assertThat(r.getRecommendedQuantity()).isEqualTo(r.getTargetStock() - effectiveStock);
+            if (r.getStatus() == com.nisatsama.shelfsense.replenishment.ReplenishmentStatus.PENDING
+                    || r.getStatus() == com.nisatsama.shelfsense.replenishment.ReplenishmentStatus.APPROVED) {
+                assertThat(effectiveStock).isLessThanOrEqualTo(r.getReorderPoint());
+            } else {
+                assertThat(r.getAvailableStock()).isLessThanOrEqualTo(r.getReorderPoint());
+            }
+        });
 
         // Authenticate as read-only recruiter demo user
         String demoJwt = JsonPath.read(
@@ -264,8 +323,44 @@ class RecruiterDemoEnterprisePhase2Tests {
                 .andExpect(jsonPath("$.succeededSeries").value(60));
 
         assertThat(forecastRepository.countBySource(DemoForecastProvisioningService.ML_SOURCE)).isEqualTo(60L);
+        assertThat(forecastRepository.countBySource(DemoForecastProvisioningService.BASELINE_SOURCE)).isEqualTo(8L);
         List<DemandForecast> persisted = forecastRepository.findAllByOrderByGeneratedAtDescIdDesc();
         assertThat(persisted).anyMatch(f -> DemoForecastProvisioningService.ML_SOURCE.equals(f.getSource()));
+    }
+
+    @Test
+    void partialBatchFailurePersistsCompletedChunksAndRetryCompletesWithoutDuplicates() {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger(0);
+        when(mlServiceClient.predictBatch(anyList())).thenAnswer(invocation -> {
+            if (calls.incrementAndGet() == 2) {
+                throw new MlServiceUnavailableException("Transient timeout on batch 2");
+            }
+            @SuppressWarnings("unchecked")
+            List<MlServiceClient.MlPredictionPayload> payloads = invocation.getArgument(0);
+            LocalDate start = LocalDate.now().plusDays(1);
+            return payloads.stream().map(req -> new MlServiceClient.MlPredictionResult(
+                    req.product_id(), req.store_id(), req.horizon_days(),
+                    3.5, 3.5 * req.horizon_days(), "shelfsense-m5-hgbr-1.0.0", "2026-11-29T00:00:00Z",
+                    java.util.stream.IntStream.range(0, req.horizon_days())
+                            .mapToObj(d -> new MlServiceClient.MlDailyPoint(d + 1, start.plusDays(d).toString(), 3.5))
+                            .toList()
+            )).toList();
+        });
+
+        demoDataSeeder.seedDemoData();
+        ForecastProvisioningRun partialRun = runRepository.findTopByOrderByStartedAtDescIdDesc().orElseThrow();
+        assertThat(partialRun.getStatus()).isEqualTo(ForecastProvisioningRun.RunStatus.PARTIAL);
+        assertThat(partialRun.getSucceededSeries()).isEqualTo(20);
+        assertThat(partialRun.getFailedSeries()).isEqualTo(40);
+        assertThat(forecastRepository.countBySource(DemoForecastProvisioningService.ML_SOURCE)).isEqualTo(20L);
+
+        // Retry completes remaining 40 without duplicating first 20 or overlapping baseline 8
+        setupDefaultHealthyBatchMock();
+        ForecastProvisioningRun retryRun = provisioningService.provisionDemoForecasts("RETRY_TEST");
+        assertThat(retryRun.getStatus()).isEqualTo(ForecastProvisioningRun.RunStatus.SUCCESS);
+        assertThat(retryRun.getSucceededSeries()).isEqualTo(40);
+        assertThat(forecastRepository.countBySource(DemoForecastProvisioningService.ML_SOURCE)).isEqualTo(60L);
+        assertThat(forecastRepository.countBySource(DemoForecastProvisioningService.BASELINE_SOURCE)).isEqualTo(8L);
     }
 
     @Test

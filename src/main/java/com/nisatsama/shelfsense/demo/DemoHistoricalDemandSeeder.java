@@ -69,31 +69,59 @@ public class DemoHistoricalDemandSeeder {
                 .map(inv -> inv.getProduct().getId() + ":" + inv.getLocation().getId())
                 .collect(Collectors.toSet());
 
-        List<SeriesInput> chosenSeries = new ArrayList<>(TARGET_SERIES_COUNT);
-        for (DemoCatalogData.LocationSpec locSpec : DemoCatalogData.locations()) {
-            if (locSpec.type() != LocationType.STORE) {
+        List<String> categoryOrder = productSpecs.stream()
+                .map(DemoCatalogData.ProductSpec::category)
+                .distinct()
+                .toList();
+        List<String> storeOrder = DemoCatalogData.locations().stream()
+                .filter(loc -> loc.type() == LocationType.STORE && locationsByCode.containsKey(loc.code()))
+                .map(DemoCatalogData.LocationSpec::code)
+                .toList();
+
+        // Build ordered candidate series per (category, store) bucket so round-robin selection
+        // balances all 4 stores (CA_1, CA_2, CA_3, TX_1) and all 6 retail categories.
+        Map<String, List<SeriesInput>> buckets = new java.util.LinkedHashMap<>();
+        for (String cat : categoryOrder) {
+            for (String storeCode : storeOrder) {
+                buckets.put(cat + ":" + storeCode, new ArrayList<>());
+            }
+        }
+
+        for (DemoCatalogData.ProductSpec prodSpec : productSpecs) {
+            Product product = productsBySku.get(prodSpec.sku());
+            if (product == null) {
                 continue;
             }
-            Location location = locationsByCode.get(locSpec.code());
-            if (location == null) {
-                continue;
-            }
-            for (DemoCatalogData.ProductSpec prodSpec : productSpecs) {
-                if (chosenSeries.size() >= TARGET_SERIES_COUNT) {
-                    break;
-                }
-                Product product = productsBySku.get(prodSpec.sku());
-                if (product == null) {
-                    continue;
-                }
-                if (inventoryPairs.contains(product.getId() + ":" + location.getId())) {
-                    chosenSeries.add(new SeriesInput(
+            for (String storeCode : storeOrder) {
+                Location location = locationsByCode.get(storeCode);
+                if (location != null && inventoryPairs.contains(product.getId() + ":" + location.getId())) {
+                    buckets.get(prodSpec.category() + ":" + storeCode).add(new SeriesInput(
                             product,
                             location,
                             prodSpec.baseDailyDemand() * locationScales.getOrDefault(location.getCode(), 1.0)
                     ));
                 }
             }
+        }
+
+        List<SeriesInput> chosenSeries = new ArrayList<>(TARGET_SERIES_COUNT);
+        int round = 0;
+        boolean addedInRound = true;
+        while (chosenSeries.size() < TARGET_SERIES_COUNT && addedInRound) {
+            addedInRound = false;
+            for (String cat : categoryOrder) {
+                for (String storeCode : storeOrder) {
+                    if (chosenSeries.size() >= TARGET_SERIES_COUNT) {
+                        break;
+                    }
+                    List<SeriesInput> bucket = buckets.get(cat + ":" + storeCode);
+                    if (round < bucket.size()) {
+                        chosenSeries.add(bucket.get(round));
+                        addedInRound = true;
+                    }
+                }
+            }
+            round++;
         }
 
         if (chosenSeries.isEmpty()) {

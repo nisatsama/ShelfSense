@@ -77,20 +77,34 @@ Frontend UI hiding is purely a usability aid; **backend enforcement is authorita
 
 ---
 
-## 4. Demo Account & Sample Data Provisioning
+## 4. Demo Account & Enterprise Sample Data Provisioning
 
 ### Provisioning Strategy
-- Implemented in `DemoDataSeeder` and `DemoSeedRunner` (`ApplicationRunner`), executing automatically on startup only when `shelfsense.demo.enabled=true` and `shelfsense.demo.seed-on-startup=true`.
-- Keeps `V6__create_accounts.sql` (`CHECK (role IN ('ADMIN', 'USER'))`) and all existing Flyway migrations (`V1`–`V12`) untouched.
+- Implemented across `DemoCatalogData`, `DemoDataSeeder`, `DemoHistoricalDemandSeeder`, `DemoForecastProvisioningService`, and `DemoSeedRunner` (`ApplicationRunner`), executing automatically on startup only when `shelfsense.demo.enabled=true` and `shelfsense.demo.seed-on-startup=true`.
+- Adds additive Flyway migration `V13__historical_demand_and_demo_enrichment.sql` (`demand_observations`, `forecast_provisioning_runs`, `preferred_supplier_id`, and `incoming_po_quantity`/`incoming_transfer_quantity`) without altering `V1`–`V12` invariants.
+- **Enterprise Dataset Scope:**
+  - **120 Products** across 6 retail categories (`GROCERY`, `BEVERAGES`, `PERSONAL_CARE`, `HOUSEHOLD`, `ELECTRONICS`, `STATIONERY`) mapped to **15 Suppliers** (`lead_time_days` 4–11d).
+  - **7 Locations**: 2 regional warehouses (`WH_WEST_01`, `WH_CENTRAL_01`), 1 distribution center (`DC_CA_01`), and 4 M5-aligned retail stores (`CA_1`, `CA_2`, `CA_3`, `TX_1`).
+  - **500+ Inventory Records** spanning healthy, low-stock (`≤ 20`), critical (`≤ 5`), and out-of-stock (`0`) store items, reconciled 100% with immutable `inventory_transactions` ledger entries (`INITIAL_STOCK`, `ADJUSTMENT`, `SALE`, `RESERVATION_*`, `TRANSFER_*`, `PURCHASE_RECEIVED`).
+  - **48 Demo Reservations**, **24 Multi-Location Transfers**, **30 Multi-Line Purchase Orders**, and **18 Goods Receipts**.
+  - **29,400 Historical Demand Observations** (`140` store SKU-location series × `210` daily observations / 7 months) bulk-loaded idempotently into `demand_observations`.
+- **Real FastAPI ML Forecasting & Honest Fallbacks:**
+  - `DemoForecastProvisioningService` batches trailing 60-day historical windows for 60 store SKU-location series through `MlServiceClient.predictBatch(...)` (`POST /api/v1/forecast/batch`), validating finite non-negative outputs and persisting 28-day daily predictions (`source = "ML_SERVICE"`, `model_version = "shelfsense-m5-hgbr-1.0.0"`), plus 8 explicit statistical baselines (`source = "STATISTICAL_BASELINE"`, `ma28-baseline`).
+  - Held-out test evaluation metrics (`MAE`, `RMSE`, `WAPE`, `Bias`) come strictly from `/api/v1/forecasts/model-info` when the ML service is `READY`. If ML inference is unavailable during provisioning, zero ML predictions are fabricated, failures are audited in `forecast_provisioning_runs`, and `ADMIN` operators can retry via `POST /api/v1/forecasts/provision-demo` (strictly blocked for demo sessions).
 - **Idempotency & Isolation Guarantees:**
-  - Looks up `demo@shelfsense.local` by `login_identifier`. If already present, it is never overwritten (preserving any administrator disablement). When created, it receives a random 72-character BCrypt-hashed password that is never logged or exposed.
-  - Never modifies existing real users or administrator accounts.
-  - Seeds products, locations, inventory, adjustments, transfers, suppliers, purchase orders, goods receipts, forecasts, and replenishment recommendations only if their unique business keys (`sku`, `code`, `idempotency_key`, `transfer_number`, `po_number`, etc.) do not yet exist.
-  - Maintains all PostgreSQL `CHECK` constraints and immutable `inventory_transactions` ledger invariants (`INITIAL_STOCK`, `ADJUSTMENT`, `RESERVATION_*`, `TRANSFER_OUT`/`TRANSFER_IN`, `PURCHASE_RECEIVED`).
+  - Looks up `demo@shelfsense.local` by `login_identifier`. If already present, it is never overwritten.
+  - Never modifies existing real users, administrator accounts, or pre-existing non-demo operational inventory.
+  - Pre-existing reservations owned by real users remain strictly isolated via `account_id`.
 
 ### Ownership & Visibility Rules
 - **User-Scoped Tables (`reservations`):** All seeded demo reservations have `account_id = demoAccount.id`. Ordinary `USER` accounts never see demo reservations, and the demo session gets `403 FORBIDDEN` if requesting another user's reservation ID.
-- **Shared Operational Catalog (`products`, `locations`, `inventory`, `transfers`, `suppliers`, `purchase_orders`, `demand_forecasts`, `replenishment_recommendations`):** ShelfSense's relational schema models catalog and warehouse operations globally across authenticated operators rather than multi-tenant per account. Seeded demo forecasts explicitly use `source = "DEMO_SEED"` and `model_version = "demo-sample-v1"` to distinguish demonstration rows from genuine `ML_SERVICE` runs and real M5 held-out evaluation metrics (`/api/v1/forecasts/model-info`).
+- **Physical Option A Isolation:** Because the recruiter demo deploys against its own `demo`-profile backend and PostgreSQL database, catalog, historical demand, forecast, and replenishment records seeded for demonstration never mix with live operational records.
+
+### Four-Stage Recruiter Walkthrough (UI)
+1. **Stage 1 — Executive Overview (`/`):** Business KPIs (total products, locations, inventory valuation, units/available/reserved, low/out-of-stock, pending transfers/POs, active reservations, forecast coverage %, replenishment alerts) and 6 Recharts visualizations (Category valuation, Stock health distribution, Inventory across locations, 30-day demand velocity, Forecast overview by category, Replenishment pipeline status).
+2. **Stage 2 — Historical Demand (`/demand-history`):** Interactive category, SKU, store, date range (`30D`/`90D`/`6M`/`Full History`), and `Daily`/`Weekly` aggregation explorer over the 210-day `demand_observations` series with category comparison.
+3. **Stage 3 — ML Forecasting (`/forecasting`):** Combined timeline comparing trailing historical observations against persisted 28-day FastAPI HGBR predictions (`7d`/`14d`/`28d` horizon views) and a 28-day moving average reference, paired with M5 held-out test metrics (`MAE`, `RMSE`, `WAPE`, `Bias`), provisioning status, and `UNAVAILABLE` safeguards.
+4. **Stage 4 — Intelligent Replenishment (`/replenishment`):** Forecast-driven reorder recommendations displaying on-hand/reserved/available stock, incoming PO & transfer quantities, predicted daily demand, safety stock, reorder threshold, suggested order quantity, preferred supplier, recommendation status / linked PO number, and an interactive calculation breakdown panel.
 
 ---
 
@@ -125,4 +139,4 @@ See **[DEMO_DEPLOYMENT.md](DEMO_DEPLOYMENT.md)** for complete step-by-step Rende
 - **Physical Option A Isolation:** Running the dedicated `demo` Spring profile (`application-demo.yml` + `DemoProfileDatasourceValidator`) against its own PostgreSQL database eliminates cross-account visibility of shared operational tables (`products`, `locations`, `inventory`, `transfers`, `purchase_orders`, `demand_forecasts`, `replenishment_recommendations`) and rejects operational/demo JWT reuse across services.
 - **Dashboard Summary Scoping:** `DashboardController#summary` also scopes `activeReservations` via `countByAccountIdAndStatus` for standard `USER` sessions while returning global counts for `ADMIN` users.
 - **No Rate Limiting in Application Layer:** Render/edge rate limiting should be relied upon (or added at reverse proxy) if public abuse of `POST /api/v1/auth/demo` becomes a concern; demo tokens themselves are stateless and read-only.
-- **ML Cold Start:** If the Render ML service (`https://shelfsense-ml-api.onrender.com`) is asleep on first load, `GET /api/v1/forecasts/model-info` gracefully reports `UNAVAILABLE` while persisted `DEMO_SEED` forecasts and horizon charts remain fully explorable.
+- **ML Cold Start / Outage Safety:** If the Render ML service (`https://shelfsense-ml-api.onrender.com`) is asleep or unreachable, `GET /api/v1/forecasts/model-info` reports `UNAVAILABLE` without fabricating metrics, `DemoForecastProvisioningService` logs an `UNAVAILABLE` `forecast_provisioning_runs` record instead of synthesizing fake ML predictions, previously persisted forecasts remain explorable, and an `ADMIN` operator can retry via `POST /api/v1/forecasts/provision-demo`.

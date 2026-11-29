@@ -28,7 +28,14 @@
 | **Pre-Merge Fixes** | Guarded demo transfer/seeder against pre-existing stock, blocked password login for `demo@shelfsense.local`, restored `frontend/tsconfig.tsbuildinfo` to `origin/main`, added 5 backend integration tests | **COMPLETED** | `d6aae50` |
 | **Option A (Backend)** | Added `demo` Spring profile (`application-demo.yml`), fail-fast `DemoProfileDatasourceValidator`, `DashboardController` user-scoped reservation count, and `RecruiterDemoProfileIsolationTests` | **COMPLETED** | `d6d8c36` |
 | **Option A (Frontend)** | Routed normal sessions via `VITE_API_BASE_URL` (`shelfsense_token`) and demo sessions via `VITE_DEMO_API_BASE_URL` (`shelfsense_demo_token`, `shelfsense_auth_mode`) with Vitest isolation tests | **COMPLETED** | `c935931` |
-| **Option A (Docs)** | Added `docs/DEMO_DEPLOYMENT.md`, updated `.env.example`, `docs/RECRUITER_DEMO.md`, `docs/RECRUITER_DEMO_PROGRESS.md`, and `README.md` | **COMPLETED** | Pending commit |
+| **Option A (Docs)** | Added `docs/DEMO_DEPLOYMENT.md`, updated `.env.example`, `docs/RECRUITER_DEMO.md`, `docs/RECRUITER_DEMO_PROGRESS.md`, and `README.md` | **COMPLETED** | `5e3ec10` |
+| **Phase 2 (Dataset)** | Added `V13` schema (`demand_observations`, `forecast_provisioning_runs`), `DemoCatalogData` (120 products, 7 locations, 15 suppliers), `DemoHistoricalDemandSeeder` (29,400 obs), expanded `DemoDataSeeder` | **COMPLETED** | `3a191d2` |
+| **Phase 2 (ML Pipeline)** | Added `MlServiceClient.predictBatch` + `DemoForecastProvisioningService` (60 real FastAPI 28d forecasts + 8 `ma28-baseline` + `UNAVAILABLE` failure logging & admin retry) | **COMPLETED** | `76a3e16` |
+| **Phase 2 (Analytics APIs)** | Added `DemandHistoryController` (`/series`, `/category-summary`, `/coverage`) and upgraded `DashboardController` (`/summary`, `/analytics`) | **COMPLETED** | `1170742` |
+| **Phase 2 (Replenishment)** | Enriched `ReplenishmentRecommendation` & `ReplenishmentResponse` with incoming PO/transfer split, preferred supplier, and linked forecast/PO metadata | **COMPLETED** | `aa05f12` |
+| **Phase 2 (4-Stage UI)** | Built `WalkthroughStepper`, upgraded `DashboardPage`, added `HistoricalDemandPage`, upgraded `ForecastingPage` & `ReplenishmentPage` | **COMPLETED** | `a2ba8f9` |
+| **Phase 2 (Tests)** | Added `RecruiterDemoEnterprisePhase2Tests`, ML batch validation tests (`test_unit.py`), and `Phase2Walkthrough.test.tsx` | **COMPLETED** | `ef84c67` |
+| **Phase 2 (Docs)** | Updated `docs/API.md`, `docs/ARCHITECTURE.md`, `docs/RECRUITER_DEMO.md`, `docs/DEMO_DEPLOYMENT.md`, `docs/RECRUITER_DEMO_PROGRESS.md`, and `README.md` | **COMPLETED** | Pending commit |
 
 ---
 
@@ -46,21 +53,41 @@
 - `src/main/java/com/nisatsama/shelfsense/dashboard/DashboardController.java`
 - `src/main/java/com/nisatsama/shelfsense/security/CurrentAccountProvider.java`
 - `src/main/java/com/nisatsama/shelfsense/security/SecurityConfiguration.java`
+- `src/main/resources/db/migration/V13__historical_demand_and_demo_enrichment.sql`
+- `src/main/java/com/nisatsama/shelfsense/product/Product.java`
+- `src/main/java/com/nisatsama/shelfsense/demo/DemoCatalogData.java`
 - `src/main/java/com/nisatsama/shelfsense/demo/DemoDataSeeder.java`
+- `src/main/java/com/nisatsama/shelfsense/demo/DemoForecastProvisioningService.java`
+- `src/main/java/com/nisatsama/shelfsense/demo/DemoHistoricalDemandSeeder.java`
 - `src/main/java/com/nisatsama/shelfsense/demo/DemoProfileDatasourceValidator.java`
 - `src/main/java/com/nisatsama/shelfsense/demo/DemoSeedRunner.java`
 - `src/main/java/com/nisatsama/shelfsense/reservation/ReservationRepository.java`
 - `src/main/java/com/nisatsama/shelfsense/transfer/InventoryTransferRepository.java`
 - `src/main/java/com/nisatsama/shelfsense/procurement/PurchaseOrderRepository.java`
 - `src/main/java/com/nisatsama/shelfsense/forecast/DemandForecastRepository.java`
+- `src/main/java/com/nisatsama/shelfsense/forecast/DemandHistoryController.java`
+- `src/main/java/com/nisatsama/shelfsense/forecast/DemandObservation.java`
+- `src/main/java/com/nisatsama/shelfsense/forecast/DemandObservationRepository.java`
+- `src/main/java/com/nisatsama/shelfsense/forecast/DemandObservationRepositoryCustom.java`
+- `src/main/java/com/nisatsama/shelfsense/forecast/DemandObservationRepositoryImpl.java`
+- `src/main/java/com/nisatsama/shelfsense/forecast/ForecastController.java`
+- `src/main/java/com/nisatsama/shelfsense/forecast/ForecastProvisioningRun.java`
+- `src/main/java/com/nisatsama/shelfsense/forecast/ForecastProvisioningRunRepository.java`
+- `src/main/java/com/nisatsama/shelfsense/forecast/MlServiceClient.java`
+- `src/main/java/com/nisatsama/shelfsense/replenishment/ReplenishmentController.java`
+- `src/main/java/com/nisatsama/shelfsense/replenishment/ReplenishmentRecommendation.java`
 - `src/main/java/com/nisatsama/shelfsense/replenishment/ReplenishmentRecommendationRepository.java`
+- `src/main/java/com/nisatsama/shelfsense/replenishment/ReplenishmentService.java`
+- `src/main/java/com/nisatsama/shelfsense/replenishment/dto/ReplenishmentResponse.java`
 - `src/test/java/com/nisatsama/shelfsense/RecruiterDemoDisabledIntegrationTests.java`
 - `src/test/java/com/nisatsama/shelfsense/RecruiterDemoAuthIntegrationTests.java`
 - `src/test/java/com/nisatsama/shelfsense/RecruiterDemoReadOnlySecurityIntegrationTests.java`
 - `src/test/java/com/nisatsama/shelfsense/RecruiterDemoProvisioningIntegrationTests.java`
 - `src/test/java/com/nisatsama/shelfsense/RecruiterDemoProfileIsolationTests.java`
+- `src/test/java/com/nisatsama/shelfsense/RecruiterDemoEnterprisePhase2Tests.java`
 
-### Frontend
+### Frontend & ML
+- `frontend/src/App.tsx`
 - `frontend/src/vite-env.d.ts`
 - `frontend/src/api/types.ts`
 - `frontend/src/api/client.ts`
@@ -68,7 +95,10 @@
 - `frontend/src/components/ProtectedRoute.tsx`
 - `frontend/src/components/Layout.tsx`
 - `frontend/src/components/UiPrimitives.tsx`
+- `frontend/src/components/WalkthroughStepper.tsx`
 - `frontend/src/pages/LoginPage.tsx`
+- `frontend/src/pages/DashboardPage.tsx`
+- `frontend/src/pages/HistoricalDemandPage.tsx`
 - `frontend/src/pages/ReservationsPage.tsx`
 - `frontend/src/pages/ForecastingPage.tsx`
 - `frontend/src/pages/ProductsPage.tsx`
@@ -78,6 +108,8 @@
 - `frontend/src/pages/ProcurementPage.tsx`
 - `frontend/src/pages/ReplenishmentPage.tsx`
 - `frontend/src/test/RecruiterDemo.test.tsx`
+- `frontend/src/test/Phase2Walkthrough.test.tsx`
+- `ml/tests/test_unit.py`
 
 ### Infrastructure & Documentation
 - `.env.example`
@@ -97,11 +129,11 @@ All automated test suites were executed after the final code/test edit:
 
 | Layer | Command | Result |
 |---|---|---|
-| **Backend (Java 21 / Spring Boot 4.1.1 / PostgreSQL 16)** | `.\mvnw.cmd clean test` | **83/83 PASSED** (`0` failures, `0` errors, `0` skipped) |
-| **Frontend Unit & Workflow Tests (Vitest)** | `cd frontend && npm test` | **21/21 PASSED** (`App.test.tsx`: 3, `Workflows.test.tsx`: 9, `RecruiterDemo.test.tsx`: 9) |
-| **Frontend Production Build (TypeScript + Vite)** | `cd frontend && npm run build` | **PASSED** (`tsc -b && vite build`, bundle generated in `frontend/dist/`) |
-| **ML Service (Python / FastAPI / Pytest)** | `cd ml && .\.venv\Scripts\python.exe -m pytest tests -v` | **14/14 PASSED** (`test_unit.py`: 11, `test_integration.py`: 3) |
-| **Total Automated Tests** | — | **118/118 PASSED** |
+| **Backend (Java 21 / Spring Boot 4.1.1 / PostgreSQL 16)** | `.\mvnw.cmd clean test` | **86/86 PASSED** (`0` failures, `0` errors, `0` skipped) |
+| **Frontend Unit & Workflow Tests (Vitest)** | `cd frontend && npm test` | **25/25 PASSED** (`App.test.tsx`: 3, `Workflows.test.tsx`: 9, `RecruiterDemo.test.tsx`: 9, `Phase2Walkthrough.test.tsx`: 4) |
+| **Frontend Production Build (TypeScript + Vite)** | `cd frontend && npm run build` | **PASSED** (`tsc -b && vite build`, 2083 modules) |
+| **ML Service (Python / FastAPI / Pytest)** | `cd ml && .\.venv\Scripts\python.exe -m pytest tests -v` | **16/16 PASSED** (`test_unit.py`: 13, `test_integration.py`: 3) |
+| **Total Automated Tests** | — | **127/127 PASSED** |
 
 ---
 

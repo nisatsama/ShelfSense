@@ -106,8 +106,8 @@ Redeploy the Vercel frontend after setting both variables so Vite embeds them in
 1. **Provision `shelfsense-demo-db` first** and verify it accepts TLS connections (`sslmode=require`).
 2. **Deploy `shelfsense-demo` backend** with `SPRING_PROFILES_ACTIVE=demo`:
    - `DemoProfileDatasourceValidator` verifies isolated datasource and demo JWT settings before connecting.
-   - Flyway automatically executes migrations `V1`–`V12` on the clean demo database.
-   - `DemoSeedRunner` (`DemoDataSeeder`) idempotently seeds `demo@shelfsense.local` (`role=USER`, random 72-char BCrypt password) and realistic sample products, locations, inventory, transfers, suppliers, purchase orders, demand forecasts, replenishment recommendations, and demo reservations.
+   - Flyway automatically executes migrations `V1`–`V13` on the clean demo database.
+   - `DemoSeedRunner` (`DemoDataSeeder`, `DemoHistoricalDemandSeeder`, `DemoForecastProvisioningService`) idempotently seeds `demo@shelfsense.local` (`role=USER`, random 72-char BCrypt password) plus 120 products across 6 categories, 7 locations, 15 suppliers, 500+ inventory records, 48 reservations, 24 transfers, 30 purchase orders, 18 goods receipts, 29,400 daily historical demand observations (210 days × 140 series), 60 real FastAPI `ML_SERVICE` forecasts (plus 8 explicit statistical baselines), and ~40 forecast-driven replenishment recommendations.
 3. **Update Vercel environment variables** (`VITE_API_BASE_URL` and `VITE_DEMO_API_BASE_URL`) and trigger a frontend redeploy.
 
 ---

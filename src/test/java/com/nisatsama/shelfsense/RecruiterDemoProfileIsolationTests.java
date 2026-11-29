@@ -36,6 +36,8 @@ import jakarta.servlet.Filter;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.UUID;
@@ -91,7 +93,27 @@ class RecruiterDemoProfileIsolationTests {
 
         assertThatThrownBy(() -> matchingOperational.run())
                 .isInstanceOf(Exception.class)
-                .hasStackTraceContaining("Demo datasource target matches an operational database");
+                .hasStackTraceContaining("Demo datasource target matches an operational PostgreSQL database");
+
+        // Same host, port, and database with a different ?currentSchema= must ALSO be REJECTED
+        SpringApplicationBuilder sameDbDifferentSchema = new SpringApplicationBuilder(ShelfsenseApplication.class)
+                .web(WebApplicationType.NONE)
+                .profiles("demo")
+                .properties(
+                        "SHELF_SENSE_DEMO_DATASOURCE_URL=jdbc:postgresql://prod-pg.internal:5432/shelfsense?currentSchema=recruiter_demo",
+                        "SHELF_SENSE_DEMO_DATASOURCE_USERNAME=demo_user",
+                        "SHELF_SENSE_DEMO_DATASOURCE_PASSWORD=super-secret-password-do-not-leak",
+                        "SPRING_DATASOURCE_URL=jdbc:postgresql://prod-pg.internal:5432/shelfsense",
+                        "SHELF_SENSE_DEMO_JWT_SECRET=" + encodeBase64Secret("isolated-demo-jwt-secret-key-32b!"),
+                        "shelfsense.reservations.expiry.scheduling-enabled=false"
+                );
+
+        assertThatThrownBy(() -> sameDbDifferentSchema.run())
+                .isInstanceOf(Exception.class)
+                .satisfies(ex -> {
+                    assertThat(ex).hasStackTraceContaining("Demo datasource target matches an operational PostgreSQL database");
+                    assertThat(ex.toString()).doesNotContain("super-secret-password-do-not-leak");
+                });
 
         // Equivalent operational URL via IP alias, omitted default port, and query params must ALSO fail
         SpringApplicationBuilder equivalentUrlParams = new SpringApplicationBuilder(ShelfsenseApplication.class)
@@ -100,7 +122,7 @@ class RecruiterDemoProfileIsolationTests {
                 .properties(
                         "SHELF_SENSE_DEMO_DATASOURCE_URL=jdbc:postgresql://127.0.0.1/shelfsense?sslmode=require&ApplicationName=demo",
                         "SHELF_SENSE_DEMO_DATASOURCE_USERNAME=shelfsense",
-                        "SHELF_SENSE_DEMO_DATASOURCE_PASSWORD=test-pass",
+                        "SHELF_SENSE_DEMO_DATASOURCE_PASSWORD=test-pass-never-logged",
                         "SPRING_DATASOURCE_URL=jdbc:postgresql://LOCALHOST:5432/shelfsense/",
                         "SHELF_SENSE_DEMO_JWT_SECRET=" + encodeBase64Secret("isolated-demo-jwt-secret-key-32b!"),
                         "shelfsense.reservations.expiry.scheduling-enabled=false"
@@ -108,14 +130,17 @@ class RecruiterDemoProfileIsolationTests {
 
         assertThatThrownBy(() -> equivalentUrlParams.run())
                 .isInstanceOf(Exception.class)
-                .hasStackTraceContaining("Demo datasource target matches an operational database");
+                .satisfies(ex -> {
+                    assertThat(ex).hasStackTraceContaining("Demo datasource target matches an operational PostgreSQL database");
+                    assertThat(ex.toString()).doesNotContain("test-pass-never-logged");
+                });
 
         // Fallback default operational DB (without SPRING_DATASOURCE_URL set explicitly) must ALSO be rejected
         SpringApplicationBuilder defaultOpTarget = new SpringApplicationBuilder(ShelfsenseApplication.class)
                 .web(WebApplicationType.NONE)
                 .profiles("demo")
                 .properties(
-                        "SHELF_SENSE_DEMO_DATASOURCE_URL=jdbc:postgresql://localhost:5432/shelfsense?sslmode=disable",
+                        "SHELF_SENSE_DEMO_DATASOURCE_URL=jdbc:postgresql://localhost:5432/shelfsense?sslmode=disable&currentSchema=demo",
                         "SHELF_SENSE_DEMO_DATASOURCE_USERNAME=shelfsense",
                         "SHELF_SENSE_DEMO_DATASOURCE_PASSWORD=test-pass",
                         "SHELF_SENSE_DEMO_JWT_SECRET=" + encodeBase64Secret("isolated-demo-jwt-secret-key-32b!"),
@@ -124,7 +149,7 @@ class RecruiterDemoProfileIsolationTests {
 
         assertThatThrownBy(() -> defaultOpTarget.run())
                 .isInstanceOf(Exception.class)
-                .hasStackTraceContaining("Demo datasource target matches an operational database");
+                .hasStackTraceContaining("Demo datasource target matches an operational PostgreSQL database");
 
         // Mismatched Hikari override URL must fail
         SpringApplicationBuilder hikariMismatch = new SpringApplicationBuilder(ShelfsenseApplication.class)
@@ -145,33 +170,53 @@ class RecruiterDemoProfileIsolationTests {
     }
 
     @Test
-    void isolatedDemoContextMigratesAndSeedsIsolatedSchemaWithoutTouchingOperationalTables() throws Exception {
-        String schema = "demo_iso_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+    void separateHostDatabasePassesDatasourceIsolationValidation() {
+        var validator = new com.nisatsama.shelfsense.demo.DemoProfileDatasourceValidator();
+        var env = new org.springframework.mock.env.MockEnvironment()
+                .withProperty("spring.datasource.url", "jdbc:postgresql://demo-db.internal:5432/shelfsense_demo?sslmode=require")
+                .withProperty("SHELF_SENSE_DEMO_DATASOURCE_URL", "jdbc:postgresql://demo-db.internal:5432/shelfsense_demo?sslmode=require")
+                .withProperty("spring.datasource.username", "demo_user")
+                .withProperty("spring.datasource.password", "demo-only-password")
+                .withProperty("SPRING_DATASOURCE_URL", "jdbc:postgresql://prod-db.internal:5432/shelfsense?sslmode=require")
+                .withProperty("shelfsense.security.jwt.secret", encodeBase64Secret("remote-demo-jwt-secret-32-bytes!!"))
+                .withProperty("SHELF_SENSE_JWT_SECRET", encodeBase64Secret("remote-prod-jwt-secret-32-bytes!!"));
+        validator.setEnvironment(env);
+
+        org.assertj.core.api.Assertions.assertThatCode(() -> validator.postProcessBeanFactory(null))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void isolatedDemoContextMigratesAndSeedsSeparateDatabaseWithoutTouchingOperationalDatabase() throws Exception {
+        String demoDb = "demo_iso_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         String jdbcBaseUrl;
         String username;
         try (Connection conn = dataSource.getConnection()) {
             jdbcBaseUrl = conn.getMetaData().getURL().split("\\?")[0];
             username = conn.getMetaData().getUserName();
         }
+        int lastSlash = jdbcBaseUrl.lastIndexOf('/');
+        String jdbcPrefix = jdbcBaseUrl.substring(0, lastSlash + 1);
+        String demoUrl = jdbcPrefix + demoDb;
         String password = jdbcTemplate.getDataSource() != null
                 ? resolveDbPassword()
                 : "";
-        String demoUrl = jdbcBaseUrl + "?currentSchema=" + schema;
         String demoSecret = encodeBase64Secret("isolated-recruiter-demo-jwt-32bytes!");
 
         long publicProductsBefore = countPublic("products");
         long publicAccountsBefore = countPublic("accounts");
         long publicOrdersBefore = countPublic("purchase_orders");
 
-        jdbcTemplate.execute("CREATE SCHEMA IF NOT EXISTS " + schema);
+        try (Connection adminConn = DriverManager.getConnection(jdbcBaseUrl, username, password);
+             Statement stmt = adminConn.createStatement()) {
+            stmt.execute("CREATE DATABASE " + demoDb);
+        }
         try (ConfigurableApplicationContext demoCtx = new SpringApplicationBuilder(ShelfsenseApplication.class)
                 .profiles("demo")
                 .properties(
                         "SHELF_SENSE_DEMO_DATASOURCE_URL=" + demoUrl,
                         "SHELF_SENSE_DEMO_DATASOURCE_USERNAME=" + username,
                         "SHELF_SENSE_DEMO_DATASOURCE_PASSWORD=" + password,
-                        "spring.flyway.schemas=" + schema,
-                        "spring.jpa.properties.hibernate.default_schema=" + schema,
                         "SHELF_SENSE_DEMO_JWT_SECRET=" + demoSecret,
                         "SHELF_SENSE_DEMO_JWT_ISSUER=shelfsense-demo",
                         "SHELF_SENSE_DEMO_ENABLED=true",
@@ -180,15 +225,16 @@ class RecruiterDemoProfileIsolationTests {
                 )
                 .run("--server.port=0")) {
 
-            // Verify operational public schema was NOT touched at all
+            // Verify operational database tables were NOT touched at all
             assertThat(countPublic("products")).isEqualTo(publicProductsBefore);
             assertThat(countPublic("accounts")).isEqualTo(publicAccountsBefore);
             assertThat(countPublic("purchase_orders")).isEqualTo(publicOrdersBefore);
 
-            // Verify isolated demo schema migrated & seeded
-            Integer seededProducts = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + schema + ".products", Integer.class);
-            Integer seededAccounts = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + schema + ".accounts", Integer.class);
-            assertThat(seededProducts).isGreaterThanOrEqualTo(8);
+            // Verify physically separate demo database migrated & seeded
+            JdbcTemplate demoJdbc = demoCtx.getBean(JdbcTemplate.class);
+            Integer seededProducts = demoJdbc.queryForObject("SELECT COUNT(*) FROM products", Integer.class);
+            Integer seededAccounts = demoJdbc.queryForObject("SELECT COUNT(*) FROM accounts", Integer.class);
+            assertThat(seededProducts).isGreaterThanOrEqualTo(120);
             assertThat(seededAccounts).isEqualTo(1);
 
             MockMvc demoMvc = MockMvcBuilders.webAppContextSetup((WebApplicationContext) demoCtx)
@@ -215,14 +261,17 @@ class RecruiterDemoProfileIsolationTests {
             // Demo backend serves seeded data on GET and blocks writes with 403
             demoMvc.perform(get("/api/v1/dashboard/summary").header("Authorization", "Bearer " + demoJwt))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.totalProducts").value(org.hamcrest.Matchers.greaterThanOrEqualTo(8)));
+                    .andExpect(jsonPath("$.totalProducts").value(org.hamcrest.Matchers.greaterThanOrEqualTo(120)));
             demoMvc.perform(post("/api/v1/reservations")
                             .header("Authorization", "Bearer " + demoJwt)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"productId\":1,\"locationId\":1,\"quantity\":1}"))
                     .andExpect(status().isForbidden());
         } finally {
-            jdbcTemplate.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+            try (Connection adminConn = DriverManager.getConnection(jdbcBaseUrl, username, password);
+                 Statement stmt = adminConn.createStatement()) {
+                stmt.execute("DROP DATABASE IF EXISTS " + demoDb + " WITH (FORCE)");
+            }
         }
     }
 

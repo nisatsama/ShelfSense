@@ -10,8 +10,6 @@ import org.springframework.core.env.Environment;
 import org.springframework.util.StringUtils;
 
 import java.net.URI;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -19,8 +17,10 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Fails startup immediately when the dedicated {@code demo} profile is active without explicit,
- * isolated demo PostgreSQL and JWT settings, preventing any fallback or aliasing to the operational DB.
+ * Enforces Option A physical database isolation: when the {@code demo} profile is active,
+ * startup fails unless an explicit, independent PostgreSQL database (canonical host, port, and
+ * database name — never merely a separate schema inside the operational database) and distinct
+ * JWT secret are configured. Credentials are never logged or included in exceptions.
  */
 @Configuration
 @Profile("demo")
@@ -40,8 +40,17 @@ public class DemoProfileDatasourceValidator implements BeanFactoryPostProcessor,
         if (environment == null) {
             return;
         }
+        String jndiName = environment.getProperty("spring.datasource.jndi-name");
+        if (StringUtils.hasText(jndiName)) {
+            throw new IllegalStateException(
+                    "Demo profile does not permit spring.datasource.jndi-name; explicit Option A JDBC datasource properties are required."
+            );
+        }
+
         String demoUrl = environment.getProperty("spring.datasource.url");
+        String configuredDemoEnvUrl = environment.getProperty("SHELF_SENSE_DEMO_DATASOURCE_URL");
         String hikariUrl = environment.getProperty("spring.datasource.hikari.jdbc-url");
+        String flywayUrl = environment.getProperty("spring.flyway.url");
         String demoUsername = environment.getProperty("spring.datasource.username");
         String demoPassword = environment.getProperty("spring.datasource.password");
         String jwtSecret = environment.getProperty("shelfsense.security.jwt.secret");
@@ -55,11 +64,29 @@ public class DemoProfileDatasourceValidator implements BeanFactoryPostProcessor,
 
         JdbcIdentity demoIdentity = parsePostgresIdentity(demoUrl);
 
+        if (StringUtils.hasText(configuredDemoEnvUrl)) {
+            JdbcIdentity configuredDemoIdentity = parsePostgresIdentity(configuredDemoEnvUrl);
+            if (!demoIdentity.equals(configuredDemoIdentity)) {
+                throw new IllegalStateException(
+                        "Demo profile spring.datasource.url was overridden away from SHELF_SENSE_DEMO_DATASOURCE_URL."
+                );
+            }
+        }
+
         if (StringUtils.hasText(hikariUrl)) {
             JdbcIdentity hikariIdentity = parsePostgresIdentity(hikariUrl);
             if (!demoIdentity.equals(hikariIdentity)) {
                 throw new IllegalStateException(
-                        "Demo profile spring.datasource.hikari.jdbc-url must match spring.datasource.url isolation target."
+                        "Demo profile spring.datasource.hikari.jdbc-url must match spring.datasource.url database identity."
+                );
+            }
+        }
+
+        if (StringUtils.hasText(flywayUrl)) {
+            JdbcIdentity flywayIdentity = parsePostgresIdentity(flywayUrl);
+            if (!demoIdentity.equals(flywayIdentity)) {
+                throw new IllegalStateException(
+                        "Demo profile spring.flyway.url must match spring.datasource.url database identity."
                 );
             }
         }
@@ -74,8 +101,9 @@ public class DemoProfileDatasourceValidator implements BeanFactoryPostProcessor,
             JdbcIdentity opIdentity = parsePostgresIdentity(opUrl);
             if (demoIdentity.equals(opIdentity)) {
                 throw new IllegalStateException(
-                        "Demo datasource target matches an operational database (" + opIdentity.describeWithoutCredentials() + "); "
-                                + "configure an isolated demo database or schema."
+                        "Demo datasource target matches an operational PostgreSQL database ("
+                                + opIdentity.describeWithoutCredentials()
+                                + "); configure a physically separate demo database (a separate schema in the same database is not permitted)."
                 );
             }
         }
@@ -124,7 +152,6 @@ public class DemoProfileDatasourceValidator implements BeanFactoryPostProcessor,
         String remainder = trimmed.substring("jdbc:postgresql://".length());
         int qIdx = remainder.indexOf('?');
         String authorityAndDb = qIdx >= 0 ? remainder.substring(0, qIdx) : remainder;
-        String query = qIdx >= 0 ? remainder.substring(qIdx + 1) : "";
 
         int slashIdx = authorityAndDb.indexOf('/');
         if (slashIdx <= 0 || slashIdx == authorityAndDb.length() - 1) {
@@ -155,8 +182,9 @@ public class DemoProfileDatasourceValidator implements BeanFactoryPostProcessor,
             throw new IllegalStateException("Demo datasource URL must specify at least one valid host.");
         }
 
-        String schema = extractCurrentSchema(query);
-        return new JdbcIdentity(normalizedHosts, dbName.toLowerCase(Locale.ROOT), schema.toLowerCase(Locale.ROOT));
+        // Deliberately omit currentSchema and connection query parameters: physical Option A isolation
+        // requires a distinct database identity (hosts + port + database name), not merely a separate schema.
+        return new JdbcIdentity(normalizedHosts, dbName.toLowerCase(Locale.ROOT));
     }
 
     private static String normalizeHostPort(String hostPort) {
@@ -205,28 +233,9 @@ public class DemoProfileDatasourceValidator implements BeanFactoryPostProcessor,
         return lower;
     }
 
-    private static String extractCurrentSchema(String query) {
-        if (!StringUtils.hasText(query)) {
-            return "public";
-        }
-        for (String param : query.split("&")) {
-            int eq = param.indexOf('=');
-            if (eq > 0) {
-                String key = URLDecoder.decode(param.substring(0, eq), StandardCharsets.UTF_8).trim();
-                String val = URLDecoder.decode(param.substring(eq + 1), StandardCharsets.UTF_8).trim();
-                if (key.equalsIgnoreCase("currentSchema") && StringUtils.hasText(val)) {
-                    // PgJDBC takes the first schema in a comma-separated search path as primary
-                    int comma = val.indexOf(',');
-                    return (comma >= 0 ? val.substring(0, comma) : val).trim();
-                }
-            }
-        }
-        return "public";
-    }
-
-    record JdbcIdentity(List<String> hosts, String database, String schema) {
+    record JdbcIdentity(List<String> hosts, String database) {
         String describeWithoutCredentials() {
-            return String.join(",", hosts) + "/" + database + " (schema=" + schema + ")";
+            return String.join(",", hosts) + "/" + database;
         }
     }
 }

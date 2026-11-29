@@ -14,6 +14,7 @@ import {
   LogOut,
   Menu,
   X,
+  History,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { StatusBadge } from './UiPrimitives';
@@ -27,14 +28,15 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: <LayoutDashboard className="h-4 w-4" /> },
+  { to: '/demand-history', label: 'Historical Demand', icon: <History className="h-4 w-4" /> },
+  { to: '/forecasting', label: 'ML Forecasting', icon: <TrendingUp className="h-4 w-4" /> },
+  { to: '/replenishment', label: 'Replenishment', icon: <RefreshCw className="h-4 w-4" /> },
   { to: '/products', label: 'Products', icon: <Package className="h-4 w-4" /> },
   { to: '/locations', label: 'Locations', icon: <MapPin className="h-4 w-4" /> },
   { to: '/inventory', label: 'Inventory & Ledger', icon: <Boxes className="h-4 w-4" /> },
   { to: '/reservations', label: 'Reservations', icon: <BookmarkCheck className="h-4 w-4" /> },
   { to: '/transfers', label: 'Transfers', icon: <Truck className="h-4 w-4" /> },
   { to: '/procurement', label: 'Procurement', icon: <ShoppingCart className="h-4 w-4" /> },
-  { to: '/forecasting', label: 'Demand Forecasting', icon: <TrendingUp className="h-4 w-4" /> },
-  { to: '/replenishment', label: 'Replenishment', icon: <RefreshCw className="h-4 w-4" /> },
   { to: '/admin', label: 'Administration', icon: <ShieldCheck className="h-4 w-4" />, adminOnly: true },
 ];
 

@@ -243,6 +243,8 @@ export interface ReplenishmentRecommendation {
   reservedStock: number;
   availableStock: number;
   incomingStock: number;
+  incomingPoQuantity?: number;
+  incomingTransferQuantity?: number;
   avgDailyDemand: number;
   leadTimeDays: number;
   safetyStock: number;
@@ -252,7 +254,16 @@ export interface ReplenishmentRecommendation {
   priority: ReplenishmentPriority;
   status: ReplenishmentStatus;
   forecastId?: number | null;
+  predictedTotalDemand?: number | null;
+  forecastHorizonDays?: number | null;
+  forecastModelVersion?: string | null;
+  forecastSource?: string | null;
   purchaseOrderId?: number | null;
+  purchaseOrderNumber?: string | null;
+  preferredSupplierId?: number | null;
+  preferredSupplierCode?: string | null;
+  preferredSupplierName?: string | null;
+  preferredSupplierLeadTimeDays?: number | null;
   notes?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -264,11 +275,106 @@ export interface DashboardSummary {
   totalInventoryUnits: number;
   totalReservedUnits: number;
   totalAvailableUnits: number;
+  totalInventoryValue?: number;
   lowStockItems: number;
   criticalStockItems: number;
+  outOfStockItems?: number;
   activeReservations: number;
   pendingTransfers: number;
   pendingPurchaseOrders: number;
   pendingReplenishments: number;
   totalForecasts: number;
+  forecastedSeriesCount?: number;
+  forecastCoveragePct?: number;
+}
+
+export interface DashboardAnalytics {
+  inventoryByCategory: Array<{
+    category: string;
+    productCount: number;
+    totalUnits: number;
+    availableUnits: number;
+    inventoryValue: number;
+  }>;
+  stockHealthDistribution: Array<{
+    status: string;
+    label: string;
+    count: number;
+  }>;
+  inventoryByLocation: Array<{
+    locationId: number;
+    locationCode: string;
+    locationName: string;
+    locationType: string;
+    totalUnits: number;
+    availableUnits: number;
+    reservedUnits: number;
+    inventoryValue: number;
+  }>;
+  recentDemandTrends: Array<{
+    date: string;
+    unitsSold: number;
+    revenue: number;
+  }>;
+  forecastByCategory: Array<{
+    category: string;
+    forecastCount: number;
+    mlForecastCount: number;
+    baselineForecastCount: number;
+    avgDailyDemand: number;
+    totalPredictedDemand: number;
+  }>;
+  mlForecastCount: number;
+  baselineForecastCount: number;
+  latestMlModelVersion?: string | null;
+  replenishmentByStatus: Array<{ name: string; count: number }>;
+  replenishmentByPriority: Array<{ name: string; count: number }>;
+}
+
+export interface DemandSeriesResponse {
+  granularity: 'DAILY' | 'WEEKLY';
+  fromDate: string | null;
+  toDate: string | null;
+  totalUnits: number;
+  totalRevenue: number;
+  avgDailyUnits: number;
+  observationDays: number;
+  series: Array<{
+    date: string;
+    unitsSold: number;
+    revenue: number;
+    movingAverage7: number;
+  }>;
+}
+
+export interface CategoryDemandSummary {
+  category: string;
+  totalUnits: number;
+  totalRevenue: number;
+  seriesCount: number;
+  sharePct: number;
+}
+
+export interface DemandCoverageResponse {
+  earliestDate: string | null;
+  latestDate: string | null;
+  totalObservations: number;
+  distinctProducts: number;
+  distinctLocations: number;
+  totalSeries: number;
+  availableSeries: Array<{ productId: number; locationId: number }>;
+}
+
+export interface ForecastProvisioningStatus {
+  status: string;
+  modelVersion?: string | null;
+  requestedSeries: number;
+  succeededSeries: number;
+  failedSeries: number;
+  errorMessage?: string | null;
+  triggeredBy?: string | null;
+  completedAt?: string | null;
+  mlForecastCount: number;
+  baselineForecastCount: number;
+  totalForecastCount: number;
 }

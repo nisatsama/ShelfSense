@@ -69,6 +69,8 @@ export const StatusBadge: React.FC<{ status: string }> = ({ status }) => {
     WAREHOUSE: 'bg-indigo-50 text-indigo-700 border-indigo-200',
     DISTRIBUTION_CENTER: 'bg-sky-50 text-sky-700 border-sky-200',
     STORE: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    ML_SERVICE: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+    STATISTICAL_BASELINE: 'bg-slate-100 text-slate-700 border-slate-300',
   };
   return (
     <span

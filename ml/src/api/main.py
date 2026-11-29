@@ -153,6 +153,23 @@ def _m5_wday(dt: date) -> int:
     return ((dt.weekday() + 2) % 7) + 1
 
 
+# Exact state-specific M5 SNAP benefit issuance days-of-month from Walmart M5 calendar.csv
+# (verified 0 mismatches across all 210,600 rows of CA, TX, and WI in m5_features.pkl).
+M5_SNAP_DAYS_BY_STATE: Dict[str, frozenset[int]] = {
+    "CA": frozenset(range(1, 11)),
+    "TX": frozenset({1, 3, 5, 6, 7, 9, 11, 12, 13, 15}),
+    "WI": frozenset({2, 3, 5, 6, 8, 9, 11, 12, 14, 15}),
+}
+
+
+def compute_snap_active(state_prefix: str, target_date: date, location_mapped: bool) -> int:
+    """Compute M5 state-specific SNAP indicator matching calendar.csv (0 for unmapped locations)."""
+    if not location_mapped:
+        return 0
+    allowed_days = M5_SNAP_DAYS_BY_STATE.get(state_prefix.upper(), frozenset())
+    return 1 if target_date.day in allowed_days else 0
+
+
 def compute_price_rel_mean(
     sell_price: float,
     historical_mean_price: Optional[float],
@@ -200,17 +217,18 @@ def build_step_features(
     state_code: int,
     location_mapped: bool,
     has_event: int = 0,
+    state_prefix: str = "CA",
 ) -> Dict[str, Any]:
     """Construct the exact 20-feature dictionary matching ml/src/data/preprocess.py conventions.
 
     Parity notes:
     - has_event equals 1 only when target_date is explicitly supplied in event_dates; otherwise 0
       (non-event day assumption, without fabricating promotional events).
-    - snap_active uses day_of_month <= 10 for known M5 stores (exact for CA, heuristic for TX/WI).
+    - snap_active uses exact M5 calendar state day-of-month schedules (CA/TX/WI) for known
+      M5 stores and 0 for unmapped application locations.
     """
     wday = _m5_wday(target_date)
-    # SNAP benefit distribution is state-specific; only apply to known US M5 state locations
-    snap_active = 1 if (location_mapped and target_date.day <= 10) else 0
+    snap_active = compute_snap_active(state_prefix, target_date, location_mapped)
     return {
         "lag_1": float(history[-1]),
         "lag_7": float(history[-7]),
@@ -262,6 +280,7 @@ def _predict_single(req: ForecastRequest) -> ForecastResponse:
     else:
         store_code = pre.get("default_store_code", 0)
         state_code = pre.get("default_state_code", 0)
+        state_prefix = ""
         location_mapped = False
         store_resolution = "UNMAPPED_GENERIC_STORE"
 
@@ -287,6 +306,7 @@ def _predict_single(req: ForecastRequest) -> ForecastResponse:
             state_code=state_code,
             location_mapped=location_mapped,
             has_event=1 if target_date in event_date_set else 0,
+            state_prefix=state_prefix,
         )
         X_step = pd.DataFrame([[row[c] for c in feature_cols]], columns=feature_cols)
         pred = float(np.clip(registry.model.predict(X_step)[0], 0.0, None))

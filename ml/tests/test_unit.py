@@ -17,8 +17,10 @@ from src.api.main import (
     BatchForecastRequest,
     ForecastRequest,
     ModelRegistry,
+    _encode_category,
     build_step_features,
     compute_price_rel_mean,
+    compute_snap_active,
     forecast,
     forecast_batch,
     health,
@@ -406,4 +408,26 @@ def test_prediction_equivalence_and_day_offset_ordering(mock_registry) -> None:
     assert res_60.daily_predictions == res_28.daily_predictions
     assert res_60.predicted_daily_demand == res_28.predicted_daily_demand
     assert res_60.predicted_total_demand == res_28.predicted_total_demand
+
+
+@pytest.mark.unit
+def test_snap_schedules_and_demo_category_store_mappings(mock_registry) -> None:
+    """Verifies state-specific M5 SNAP schedules (CA/TX/WI), unmapped isolation, and demo category mappings."""
+    # Exact M5 SNAP calendar differences between CA (1..10) and TX ({1,3,5,6,7,9,11,12,13,15}) / WI ({2,3,5,6,8,9,11,12,14,15})
+    assert compute_snap_active("CA", date(2026, 5, 2), True) == 1
+    assert compute_snap_active("TX", date(2026, 5, 2), True) == 0
+    assert compute_snap_active("WI", date(2026, 5, 2), True) == 1
+    assert compute_snap_active("TX", date(2026, 5, 11), True) == 1
+    assert compute_snap_active("CA", date(2026, 5, 11), True) == 0
+    assert compute_snap_active("WI", date(2026, 5, 14), True) == 1
+    assert compute_snap_active("TX", date(2026, 5, 14), True) == 0
+    assert compute_snap_active("TX", date(2026, 5, 1), False) == 0
+
+    cat_map = mock_registry.preprocessor["cat_map"]
+    assert _encode_category("GROCERY", cat_map, 0) == cat_map["FOODS"]
+    assert _encode_category("BEVERAGES", cat_map, 0) == cat_map["FOODS"]
+    assert _encode_category("ELECTRONICS", cat_map, 0) == cat_map["HOBBIES"]
+    assert _encode_category("HOUSEHOLD", cat_map, 0) == cat_map["HOUSEHOLD"]
+    assert _encode_category("PERSONAL_CARE", cat_map, 0) == cat_map["HOUSEHOLD"]
+    assert _encode_category("STATIONERY", cat_map, 0) == cat_map["HOUSEHOLD"]
 

@@ -244,3 +244,57 @@ def test_real_model_variable_price_and_event_parity() -> None:
                 )
                 for col in FEATURE_COLUMNS:
                     assert feat[col] == pytest.approx(float(row[col]), rel=1e-5, abs=1e-5), f"Mismatch in {col}"
+
+        # Verify zero SNAP mismatches across all 210,600 M5 rows (CA, TX, and WI)
+        from src.api.main import compute_snap_active
+
+        snap_preds = [
+            compute_snap_active(state, pd.Timestamp(dt).date(), True)
+            for state, dt in zip(df["state_id"], df["date"])
+        ]
+        assert (df["snap_active"].to_numpy() == snap_preds).all()
+
+
+@pytest.mark.integration
+def test_java_batch_contract_payload_all_demo_categories_and_stores() -> None:
+    """Replays the exact 6-field Java MlPredictionPayload contract across all 6 demo categories and 4 stores."""
+    import math
+
+    registry.load()
+    assert registry.is_ready is True
+
+    demo_samples = [
+        ("FOODS_3_090", "CA_1", "GROCERY", 4.50),
+        ("BEV_1_042", "CA_2", "BEVERAGES", 8.75),
+        ("CARE_1_055", "CA_3", "PERSONAL_CARE", 6.20),
+        ("HOUSE_1_301", "TX_1", "HOUSEHOLD", 12.50),
+        ("ELEC_1_001", "CA_1", "ELECTRONICS", 16.90),
+        ("STAT_1_001", "TX_1", "STATIONERY", 12.90),
+    ]
+    history_60d = [float(3 + (i % 7)) for i in range(60)]
+    batch_req = BatchForecastRequest(
+        requests=[
+            ForecastRequest(
+                product_id=sku,
+                store_id=store,
+                category=cat,
+                horizon_days=28,
+                sell_price=price,
+                recent_daily_sales=history_60d,
+            )
+            for sku, store, cat, price in demo_samples
+        ]
+    )
+    batch_res = forecast_batch(batch_req)
+    assert batch_res.count == 6
+    assert batch_res.model_version == "shelfsense-m5-hgbr-1.0.0"
+    for idx, pred in enumerate(batch_res.predictions):
+        assert pred.location_mapped is True
+        assert pred.store_resolution == "KNOWN_M5_STORE"
+        assert pred.horizon_days == 28
+        assert len(pred.daily_predictions) == 28
+        assert [pt.day_offset for pt in pred.daily_predictions] == list(range(1, 29))
+        assert math.isfinite(pred.predicted_daily_demand) and pred.predicted_daily_demand >= 0.0
+        assert all(math.isfinite(pt.predicted_demand) and pt.predicted_demand >= 0.0 for pt in pred.daily_predictions)
+        assert pred.product_id == demo_samples[idx][0]
+        assert pred.store_id == demo_samples[idx][1]

@@ -818,7 +818,6 @@ public class DemoDataSeeder {
 
             DemoCatalogData.SupplierSpec supSpec = supplierSpecs.get(poIdx % supplierSpecs.size());
             Supplier supplier = suppliers.get(supSpec.code());
-            Location destination = destinations.get(poIdx % destinations.size());
 
             List<DemoCatalogData.ProductSpec> supProducts = productSpecs.stream()
                     .filter(ps -> ps.supplierCode().equals(supSpec.code()))
@@ -828,20 +827,50 @@ public class DemoDataSeeder {
             }
 
             int lineCount = Math.min(supProducts.size(), 2 + (poIdx % 2)); // 2 or 3 line items
-            int statusBucket = poIdx % 5;
+            int statusBucket = (poIdx - 2005) % 13;
             PurchaseOrderStatus targetStatus = switch (statusBucket) {
-                case 0 -> PurchaseOrderStatus.RECEIVED;
-                case 1 -> PurchaseOrderStatus.PARTIALLY_RECEIVED;
-                case 2 -> PurchaseOrderStatus.ORDERED;
-                case 3 -> PurchaseOrderStatus.APPROVED;
+                case 0, 1, 2, 3 -> PurchaseOrderStatus.RECEIVED;
+                case 4, 5, 6, 7 -> PurchaseOrderStatus.PARTIALLY_RECEIVED;
+                case 8, 9 -> PurchaseOrderStatus.ORDERED;
+                case 10, 11 -> PurchaseOrderStatus.APPROVED;
                 default -> PurchaseOrderStatus.DRAFT;
             };
+
+            boolean receivesStock = targetStatus == PurchaseOrderStatus.RECEIVED
+                    || targetStatus == PurchaseOrderStatus.PARTIALLY_RECEIVED;
+
+            Location destination = destinations.get(poIdx % destinations.size());
+            List<DemoCatalogData.ProductSpec> candidateSpecs = supProducts;
+            if (receivesStock) {
+                // Pick a destination and stocked SKU subset whose available balance stays well above reorder thresholds
+                // so PO receipts never eliminate low-stock replenishment candidates or downgrade to ORDERED.
+                int startIdx = poIdx % destinations.size();
+                for (int offset = 0; offset < destinations.size(); offset++) {
+                    Location candidateDest = destinations.get((startIdx + offset) % destinations.size());
+                    List<DemoCatalogData.ProductSpec> healthyOwned = supProducts.stream()
+                            .filter(ps -> {
+                                Product prod = products.get(ps.sku());
+                                Inventory inv = inventoryRepository
+                                        .findByProductIdAndLocationId(prod.getId(), candidateDest.getId())
+                                        .orElse(null);
+                                return inv != null
+                                        && demoOwnedInventoryIds.contains(inv.getId())
+                                        && inv.getAvailable() > 24;
+                            })
+                            .toList();
+                    if (healthyOwned.size() >= lineCount) {
+                        destination = candidateDest;
+                        candidateSpecs = healthyOwned;
+                        break;
+                    }
+                }
+            }
 
             List<Product> chosenProducts = new ArrayList<>();
             List<Inventory> chosenInventories = new ArrayList<>();
             boolean allOwned = true;
             for (int k = 0; k < lineCount; k++) {
-                Product lineProduct = products.get(supProducts.get((k + poIdx) % supProducts.size()).sku());
+                Product lineProduct = products.get(candidateSpecs.get((k + poIdx) % candidateSpecs.size()).sku());
                 if (chosenProducts.contains(lineProduct)) continue;
                 Inventory inv = inventoryRepository.findByProductIdAndLocationId(lineProduct.getId(), destination.getId()).orElse(null);
                 if (inv == null || !demoOwnedInventoryIds.contains(inv.getId())) {
@@ -851,7 +880,7 @@ public class DemoDataSeeder {
                 chosenInventories.add(inv);
             }
 
-            if ((targetStatus == PurchaseOrderStatus.RECEIVED || targetStatus == PurchaseOrderStatus.PARTIALLY_RECEIVED) && !allOwned) {
+            if (receivesStock && !allOwned) {
                 targetStatus = PurchaseOrderStatus.ORDERED;
             }
 

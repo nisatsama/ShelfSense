@@ -66,49 +66,38 @@ class RecruiterDemoProfileIsolationTests {
 
     @Test
     void demoProfileFailsStartupWhenDemoDatasourceIsMissingOrMatchesOperationalUrl() {
-        SpringApplicationBuilder missingConfig = new SpringApplicationBuilder(ShelfsenseApplication.class)
+        assertThatThrownBy(() -> new SpringApplicationBuilder(ShelfsenseApplication.class)
                 .web(WebApplicationType.NONE)
                 .profiles("demo")
-                .properties(
-                        "spring.flyway.enabled=false",
-                        "shelfsense.reservations.expiry.scheduling-enabled=false"
-                );
-
-        assertThatThrownBy(() -> missingConfig.run())
+                .run(
+                        "--spring.datasource.url=",
+                        "--spring.datasource.username=",
+                        "--spring.datasource.password=",
+                        "--SHELF_SENSE_DEMO_DATASOURCE_URL=",
+                        "--SHELF_SENSE_DEMO_DATASOURCE_USERNAME=",
+                        "--SHELF_SENSE_DEMO_DATASOURCE_PASSWORD=",
+                        "--spring.flyway.enabled=false",
+                        "--shelfsense.reservations.expiry.scheduling-enabled=false"
+                ))
                 .isInstanceOf(Exception.class)
                 .hasStackTraceContaining("Demo profile requires SHELF_SENSE_DEMO_DATASOURCE_URL");
 
+        String demoJwtSecret = encodeBase64Secret("isolated-demo-jwt-secret-key-32b!");
         String operationalUrl = "jdbc:postgresql://localhost:5432/shelfsense";
-        SpringApplicationBuilder matchingOperational = new SpringApplicationBuilder(ShelfsenseApplication.class)
-                .web(WebApplicationType.NONE)
-                .profiles("demo")
-                .properties(
-                        "SHELF_SENSE_DEMO_DATASOURCE_URL=" + operationalUrl,
-                        "SHELF_SENSE_DEMO_DATASOURCE_USERNAME=shelfsense",
-                        "SHELF_SENSE_DEMO_DATASOURCE_PASSWORD=test-pass",
-                        "SPRING_DATASOURCE_URL=" + operationalUrl,
-                        "SHELF_SENSE_DEMO_JWT_SECRET=" + encodeBase64Secret("isolated-demo-jwt-secret-key-32b!"),
-                        "shelfsense.reservations.expiry.scheduling-enabled=false"
-                );
-
-        assertThatThrownBy(() -> matchingOperational.run())
+        assertThatThrownBy(() -> runDemoProfileWithCliArgs(
+                operationalUrl, "shelfsense", "test-pass", operationalUrl, demoJwtSecret
+        ))
                 .isInstanceOf(Exception.class)
                 .hasStackTraceContaining("Demo datasource target matches an operational PostgreSQL database");
 
         // Same host, port, and database with a different ?currentSchema= must ALSO be REJECTED
-        SpringApplicationBuilder sameDbDifferentSchema = new SpringApplicationBuilder(ShelfsenseApplication.class)
-                .web(WebApplicationType.NONE)
-                .profiles("demo")
-                .properties(
-                        "SHELF_SENSE_DEMO_DATASOURCE_URL=jdbc:postgresql://prod-pg.internal:5432/shelfsense?currentSchema=recruiter_demo",
-                        "SHELF_SENSE_DEMO_DATASOURCE_USERNAME=demo_user",
-                        "SHELF_SENSE_DEMO_DATASOURCE_PASSWORD=super-secret-password-do-not-leak",
-                        "SPRING_DATASOURCE_URL=jdbc:postgresql://prod-pg.internal:5432/shelfsense",
-                        "SHELF_SENSE_DEMO_JWT_SECRET=" + encodeBase64Secret("isolated-demo-jwt-secret-key-32b!"),
-                        "shelfsense.reservations.expiry.scheduling-enabled=false"
-                );
-
-        assertThatThrownBy(() -> sameDbDifferentSchema.run())
+        assertThatThrownBy(() -> runDemoProfileWithCliArgs(
+                "jdbc:postgresql://prod-pg.internal:5432/shelfsense?currentSchema=recruiter_demo",
+                "demo_user",
+                "super-secret-password-do-not-leak",
+                "jdbc:postgresql://prod-pg.internal:5432/shelfsense",
+                demoJwtSecret
+        ))
                 .isInstanceOf(Exception.class)
                 .satisfies(ex -> {
                     assertThat(ex).hasStackTraceContaining("Demo datasource target matches an operational PostgreSQL database");
@@ -116,19 +105,13 @@ class RecruiterDemoProfileIsolationTests {
                 });
 
         // Equivalent operational URL via IP alias, omitted default port, and query params must ALSO fail
-        SpringApplicationBuilder equivalentUrlParams = new SpringApplicationBuilder(ShelfsenseApplication.class)
-                .web(WebApplicationType.NONE)
-                .profiles("demo")
-                .properties(
-                        "SHELF_SENSE_DEMO_DATASOURCE_URL=jdbc:postgresql://127.0.0.1/shelfsense?sslmode=require&ApplicationName=demo",
-                        "SHELF_SENSE_DEMO_DATASOURCE_USERNAME=shelfsense",
-                        "SHELF_SENSE_DEMO_DATASOURCE_PASSWORD=test-pass-never-logged",
-                        "SPRING_DATASOURCE_URL=jdbc:postgresql://LOCALHOST:5432/shelfsense/",
-                        "SHELF_SENSE_DEMO_JWT_SECRET=" + encodeBase64Secret("isolated-demo-jwt-secret-key-32b!"),
-                        "shelfsense.reservations.expiry.scheduling-enabled=false"
-                );
-
-        assertThatThrownBy(() -> equivalentUrlParams.run())
+        assertThatThrownBy(() -> runDemoProfileWithCliArgs(
+                "jdbc:postgresql://127.0.0.1/shelfsense?sslmode=require&ApplicationName=demo",
+                "shelfsense",
+                "test-pass-never-logged",
+                "jdbc:postgresql://LOCALHOST:5432/shelfsense/",
+                demoJwtSecret
+        ))
                 .isInstanceOf(Exception.class)
                 .satisfies(ex -> {
                     assertThat(ex).hasStackTraceContaining("Demo datasource target matches an operational PostgreSQL database");
@@ -136,37 +119,58 @@ class RecruiterDemoProfileIsolationTests {
                 });
 
         // Fallback default operational DB (without SPRING_DATASOURCE_URL set explicitly) must ALSO be rejected
-        SpringApplicationBuilder defaultOpTarget = new SpringApplicationBuilder(ShelfsenseApplication.class)
-                .web(WebApplicationType.NONE)
-                .profiles("demo")
-                .properties(
-                        "SHELF_SENSE_DEMO_DATASOURCE_URL=jdbc:postgresql://localhost:5432/shelfsense?sslmode=disable&currentSchema=demo",
-                        "SHELF_SENSE_DEMO_DATASOURCE_USERNAME=shelfsense",
-                        "SHELF_SENSE_DEMO_DATASOURCE_PASSWORD=test-pass",
-                        "SHELF_SENSE_DEMO_JWT_SECRET=" + encodeBase64Secret("isolated-demo-jwt-secret-key-32b!"),
-                        "shelfsense.reservations.expiry.scheduling-enabled=false"
-                );
-
-        assertThatThrownBy(() -> defaultOpTarget.run())
+        assertThatThrownBy(() -> runDemoProfileWithCliArgs(
+                "jdbc:postgresql://localhost:5432/shelfsense?sslmode=disable&currentSchema=demo",
+                "shelfsense",
+                "test-pass",
+                "",
+                demoJwtSecret
+        ))
                 .isInstanceOf(Exception.class)
                 .hasStackTraceContaining("Demo datasource target matches an operational PostgreSQL database");
 
         // Mismatched Hikari override URL must fail
-        SpringApplicationBuilder hikariMismatch = new SpringApplicationBuilder(ShelfsenseApplication.class)
-                .web(WebApplicationType.NONE)
-                .profiles("demo")
-                .properties(
-                        "SHELF_SENSE_DEMO_DATASOURCE_URL=jdbc:postgresql://localhost:5432/shelfsense_demo",
-                        "spring.datasource.hikari.jdbc-url=jdbc:postgresql://localhost:5432/shelfsense",
-                        "SHELF_SENSE_DEMO_DATASOURCE_USERNAME=shelfsense_demo",
-                        "SHELF_SENSE_DEMO_DATASOURCE_PASSWORD=test-pass",
-                        "SHELF_SENSE_DEMO_JWT_SECRET=" + encodeBase64Secret("isolated-demo-jwt-secret-key-32b!"),
-                        "shelfsense.reservations.expiry.scheduling-enabled=false"
-                );
-
-        assertThatThrownBy(() -> hikariMismatch.run())
+        assertThatThrownBy(() -> runDemoProfileWithCliArgs(
+                "jdbc:postgresql://localhost:5432/shelfsense_demo",
+                "shelfsense_demo",
+                "test-pass",
+                operationalUrl,
+                demoJwtSecret,
+                "--spring.datasource.hikari.jdbc-url=jdbc:postgresql://localhost:5432/shelfsense"
+        ))
                 .isInstanceOf(Exception.class)
                 .hasStackTraceContaining("spring.datasource.hikari.jdbc-url must match spring.datasource.url");
+    }
+
+    private ConfigurableApplicationContext runDemoProfileWithCliArgs(
+            String demoUrl,
+            String username,
+            String password,
+            String operationalUrl,
+            String demoJwtSecret,
+            String... extraArgs
+    ) {
+        java.util.List<String> args = new java.util.ArrayList<>(java.util.List.of(
+                "--spring.datasource.url=" + demoUrl,
+                "--SHELF_SENSE_DEMO_DATASOURCE_URL=" + demoUrl,
+                "--spring.datasource.username=" + username,
+                "--SHELF_SENSE_DEMO_DATASOURCE_USERNAME=" + username,
+                "--spring.datasource.password=" + password,
+                "--SHELF_SENSE_DEMO_DATASOURCE_PASSWORD=" + password,
+                "--SPRING_DATASOURCE_URL=" + operationalUrl,
+                "--spring.datasource.operational-url=",
+                "--SHELF_SENSE_OPERATIONAL_DATASOURCE_URL=",
+                "--shelfsense.security.jwt.secret=" + demoJwtSecret,
+                "--SHELF_SENSE_DEMO_JWT_SECRET=" + demoJwtSecret,
+                "--SHELF_SENSE_JWT_SECRET=",
+                "--shelfsense.demo.seed-on-startup=false",
+                "--shelfsense.reservations.expiry.scheduling-enabled=false"
+        ));
+        args.addAll(java.util.Arrays.asList(extraArgs));
+        return new SpringApplicationBuilder(ShelfsenseApplication.class)
+                .web(WebApplicationType.NONE)
+                .profiles("demo")
+                .run(args.toArray(String[]::new));
     }
 
     @Test
@@ -201,6 +205,9 @@ class RecruiterDemoProfileIsolationTests {
         String password = jdbcTemplate.getDataSource() != null
                 ? resolveDbPassword()
                 : "";
+        String demoPassword = org.springframework.util.StringUtils.hasText(password)
+                ? password
+                : "ci-trust-demo-password";
         String demoSecret = encodeBase64Secret("isolated-recruiter-demo-jwt-32bytes!");
 
         long publicProductsBefore = countPublic("products");
@@ -213,17 +220,28 @@ class RecruiterDemoProfileIsolationTests {
         }
         try (ConfigurableApplicationContext demoCtx = new SpringApplicationBuilder(ShelfsenseApplication.class)
                 .profiles("demo")
-                .properties(
-                        "SHELF_SENSE_DEMO_DATASOURCE_URL=" + demoUrl,
-                        "SHELF_SENSE_DEMO_DATASOURCE_USERNAME=" + username,
-                        "SHELF_SENSE_DEMO_DATASOURCE_PASSWORD=" + password,
-                        "SHELF_SENSE_DEMO_JWT_SECRET=" + demoSecret,
-                        "SHELF_SENSE_DEMO_JWT_ISSUER=shelfsense-demo",
-                        "SHELF_SENSE_DEMO_ENABLED=true",
-                        "SHELF_SENSE_DEMO_SEED_ON_STARTUP=true",
-                        "shelfsense.reservations.expiry.scheduling-enabled=false"
-                )
-                .run("--server.port=0")) {
+                .run(
+                        "--spring.datasource.url=" + demoUrl,
+                        "--SHELF_SENSE_DEMO_DATASOURCE_URL=" + demoUrl,
+                        "--spring.datasource.username=" + username,
+                        "--SHELF_SENSE_DEMO_DATASOURCE_USERNAME=" + username,
+                        "--spring.datasource.password=" + demoPassword,
+                        "--SHELF_SENSE_DEMO_DATASOURCE_PASSWORD=" + demoPassword,
+                        "--SPRING_DATASOURCE_URL=" + jdbcBaseUrl,
+                        "--spring.datasource.operational-url=",
+                        "--SHELF_SENSE_OPERATIONAL_DATASOURCE_URL=",
+                        "--shelfsense.security.jwt.secret=" + demoSecret,
+                        "--SHELF_SENSE_DEMO_JWT_SECRET=" + demoSecret,
+                        "--shelfsense.security.jwt.issuer=shelfsense-demo",
+                        "--SHELF_SENSE_DEMO_JWT_ISSUER=shelfsense-demo",
+                        "--SHELF_SENSE_JWT_SECRET=",
+                        "--shelfsense.demo.enabled=true",
+                        "--SHELF_SENSE_DEMO_ENABLED=true",
+                        "--shelfsense.demo.seed-on-startup=true",
+                        "--SHELF_SENSE_DEMO_SEED_ON_STARTUP=true",
+                        "--shelfsense.reservations.expiry.scheduling-enabled=false",
+                        "--server.port=0"
+                )) {
 
             // Verify operational database tables were NOT touched at all
             assertThat(countPublic("products")).isEqualTo(publicProductsBefore);

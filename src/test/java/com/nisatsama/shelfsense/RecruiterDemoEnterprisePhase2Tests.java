@@ -135,9 +135,18 @@ class RecruiterDemoEnterprisePhase2Tests {
                 .allSatisfy(spec -> assertThat(supplierRepository.findByCode(spec.code())).isPresent());
         assertThat(inventoryRepository.count()).isBetween(300L, 700L);
         assertThat(reservationRepository.findByAccountIdOrderByCreatedAtDescIdDesc(demoAccount.getId()).size()).isBetween(40, 60);
-        assertThat(transferRepository.count()).isBetween(20L, 40L);
-        assertThat(purchaseOrderRepository.count()).isBetween(25L, 50L);
-        assertThat(goodsReceiptRepository.count()).isBetween(15L, 35L);
+        long demoTransferCount = transferRepository.findAll().stream()
+                .filter(t -> t.getTransferNumber() != null && t.getTransferNumber().startsWith("DEMO-TRF-"))
+                .count();
+        long demoPoCount = purchaseOrderRepository.findAll().stream()
+                .filter(po -> po.getPoNumber() != null && po.getPoNumber().startsWith("DEMO-PO-"))
+                .count();
+        long demoGrnCount = goodsReceiptRepository.findAll().stream()
+                .filter(gr -> gr.getReceiptNumber() != null && gr.getReceiptNumber().startsWith("DEMO-GRN-"))
+                .count();
+        assertThat(demoTransferCount).isBetween(20L, 40L);
+        assertThat(demoPoCount).isBetween(25L, 50L);
+        assertThat(demoGrnCount).isBetween(15L, 35L);
         assertThat(replenishmentRepository.count()).isBetween(30L, 60L);
 
         // Historical demand: 140 series * 210 days = 29,400 observations balanced across all 4 stores and 6 categories

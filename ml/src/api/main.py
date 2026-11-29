@@ -24,6 +24,11 @@ class ForecastRequest(BaseModel):
     category: Optional[str] = Field(default="FOODS", max_length=100)
     horizon_days: int = Field(default=14, ge=1, le=90)
     sell_price: Optional[float] = Field(default=None, ge=0.0)
+    historical_mean_price: Optional[float] = Field(
+        default=None,
+        gt=0.0,
+        description="Optional per-SKU historical mean sell price; defaults to sell_price so steady-price SKUs get price_rel_mean=1.0 matching preprocess.py.",
+    )
     recent_daily_sales: List[float] = Field(default_factory=list, max_length=365)
     start_date: Optional[date] = None
 
@@ -125,6 +130,74 @@ def _m5_wday(dt: date) -> int:
     return ((dt.weekday() + 2) % 7) + 1
 
 
+def compute_price_rel_mean(sell_price: float, historical_mean_price: Optional[float]) -> float:
+    """Compute per-SKU relative price consistent with preprocess.py (_train_price_mean baseline).
+
+    When per-SKU historical mean price is absent at inference time, a SKU priced at its
+    regular catalog price has historical mean == sell_price (ratio = 1.0), avoiding bias
+    from comparing high-priced items against the global M5 catalog median price.
+    """
+    baseline_price = historical_mean_price if (historical_mean_price is not None and historical_mean_price > 0) else sell_price
+    if baseline_price <= 0:
+        return 1.0
+    return float(np.clip(sell_price / baseline_price, 0.25, 4.0))
+
+
+def prepare_history_buffer(recent_daily_sales: List[float]) -> List[float]:
+    """Extract the trailing 28-day rolling buffer required for lag_28 and rmean_28/rstd_28.
+
+    Any earlier observations beyond 28 days do not affect the 28-day lag/rolling feature set;
+    shorter histories are left-padded with the trailing 7-day mean (or 1.0 if empty).
+    """
+    if recent_daily_sales:
+        base_series = [float(x) for x in recent_daily_sales]
+        pad_value = float(np.mean(base_series[-7:])) if base_series else 1.0
+        return ([pad_value] * max(0, 28 - len(base_series))) + base_series[-28:]
+    return [1.0] * 28
+
+
+def build_step_features(
+    history: List[float],
+    target_date: date,
+    sell_price: float,
+    price_rel_mean: float,
+    cat_code: int,
+    store_code: int,
+    state_code: int,
+    location_mapped: bool,
+) -> Dict[str, Any]:
+    """Construct the exact 20-feature dictionary matching ml/src/data/preprocess.py conventions.
+
+    Limitation: Online inference requests do not receive retail holiday/event calendars,
+    so has_event is deterministically set to 0 (no-event baseline) rather than inventing events.
+    """
+    wday = _m5_wday(target_date)
+    # SNAP benefit distribution is state-specific; only apply to known US M5 state locations
+    snap_active = 1 if (location_mapped and target_date.day <= 10) else 0
+    return {
+        "lag_1": float(history[-1]),
+        "lag_7": float(history[-7]),
+        "lag_14": float(history[-14]),
+        "lag_28": float(history[-28]),
+        "rmean_7": float(np.mean(history[-7:])),
+        "rmean_14": float(np.mean(history[-14:])),
+        "rmean_28": float(np.mean(history[-28:])),
+        "rstd_7": float(np.std(history[-7:], ddof=1)) if len(history[-7:]) > 1 else 0.0,
+        "rstd_28": float(np.std(history[-28:], ddof=1)) if len(history[-28:]) > 1 else 0.0,
+        "wday": wday,
+        "month": target_date.month,
+        "day_of_month": target_date.day,
+        "is_weekend": 1 if wday in (1, 2) else 0,
+        "has_event": 0,
+        "snap_active": snap_active,
+        "sell_price": float(sell_price),
+        "price_rel_mean": float(price_rel_mean),
+        "cat_code": int(cat_code),
+        "store_code": int(store_code),
+        "state_code": int(state_code),
+    }
+
+
 def _predict_single(req: ForecastRequest) -> ForecastResponse:
     if not registry.is_ready:
         raise HTTPException(
@@ -157,46 +230,25 @@ def _predict_single(req: ForecastRequest) -> ForecastResponse:
 
     median_price = float(pre.get("median_sell_price", 5.0))
     sell_price = float(req.sell_price) if (req.sell_price is not None and req.sell_price > 0) else median_price
-    price_rel_mean = float(np.clip(sell_price / max(median_price, 0.01), 0.25, 4.0))
+    price_rel_mean = compute_price_rel_mean(sell_price, req.historical_mean_price)
 
-    # Build a 28-day rolling history buffer from supplied history (or conservative baseline if empty)
-    if req.recent_daily_sales:
-        base_series = [float(x) for x in req.recent_daily_sales]
-        pad_value = float(np.mean(base_series[-7:])) if base_series else 1.0
-        history = ([pad_value] * max(0, 28 - len(base_series))) + base_series[-28:]
-    else:
-        history = [1.0] * 28
+    history = prepare_history_buffer(req.recent_daily_sales)
 
     start = req.start_date or (datetime.now(timezone.utc).date() + timedelta(days=1))
     daily_points: List[DailyPrediction] = []
 
     for offset in range(req.horizon_days):
         target_date = start + timedelta(days=offset)
-        wday = _m5_wday(target_date)
-        # SNAP benefit distribution is state-specific; only apply to known US M5 state locations
-        snap_active = 1 if (location_mapped and target_date.day <= 10) else 0
-        row = {
-            "lag_1": history[-1],
-            "lag_7": history[-7],
-            "lag_14": history[-14],
-            "lag_28": history[-28],
-            "rmean_7": float(np.mean(history[-7:])),
-            "rmean_14": float(np.mean(history[-14:])),
-            "rmean_28": float(np.mean(history[-28:])),
-            "rstd_7": float(np.std(history[-7:], ddof=1)) if len(history[-7:]) > 1 else 0.0,
-            "rstd_28": float(np.std(history[-28:], ddof=1)) if len(history[-28:]) > 1 else 0.0,
-            "wday": wday,
-            "month": target_date.month,
-            "day_of_month": target_date.day,
-            "is_weekend": 1 if wday in (1, 2) else 0,
-            "has_event": 0,
-            "snap_active": snap_active,
-            "sell_price": sell_price,
-            "price_rel_mean": price_rel_mean,
-            "cat_code": cat_code,
-            "store_code": store_code,
-            "state_code": state_code,
-        }
+        row = build_step_features(
+            history=history,
+            target_date=target_date,
+            sell_price=sell_price,
+            price_rel_mean=price_rel_mean,
+            cat_code=cat_code,
+            store_code=store_code,
+            state_code=state_code,
+            location_mapped=location_mapped,
+        )
         X_step = pd.DataFrame([[row[c] for c in feature_cols]], columns=feature_cols)
         pred = float(np.clip(registry.model.predict(X_step)[0], 0.0, None))
         history.append(pred)

@@ -5,7 +5,10 @@ These tests execute in seconds without loading 200MB+ dataset files or retrainin
 
 from __future__ import annotations
 
+from datetime import date
+
 import numpy as np
+import pandas as pd
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -14,11 +17,15 @@ from src.api.main import (
     BatchForecastRequest,
     ForecastRequest,
     ModelRegistry,
+    build_step_features,
+    compute_price_rel_mean,
     forecast,
     forecast_batch,
     health,
     model_info,
+    prepare_history_buffer,
 )
+from src.data.preprocess import FEATURE_COLUMNS
 from src.training.train import compute_metrics
 
 
@@ -313,4 +320,87 @@ def test_batch_and_input_validation_rejects_invalid_values() -> None:
         BatchForecastRequest(
             requests=[ForecastRequest(product_id=f"SKU-{i}", store_id="CA_1") for i in range(101)]
         )
+
+
+@pytest.mark.unit
+def test_feature_construction_matches_preprocessing_formulas() -> None:
+    """Inference lag, rolling, price_rel_mean, and calendar features match preprocess.py definitions."""
+    sales_60d = [float((i % 7) + 2 + (i // 10)) for i in range(60)]
+    target_dt = date(2026, 11, 7)  # Saturday -> M5 wday=1, is_weekend=1, snap_active=1 (day <= 10)
+
+    # Compute ground-truth step features using exact preprocess.py pandas operations
+    s = pd.Series(sales_60d + [0.0], dtype=np.float64)
+    shifted = s.shift(1)
+    idx = len(sales_60d)
+
+    buf_60 = prepare_history_buffer(sales_60d)
+    buf_28 = prepare_history_buffer(sales_60d[-28:])
+    assert buf_60 == buf_28
+    assert len(buf_60) == 28
+
+    # Constant-price SKU gets price_rel_mean == 1.0 regardless of catalog price level
+    assert compute_price_rel_mean(29.95, None) == 1.0
+    assert compute_price_rel_mean(4.50, None) == 1.0
+    assert compute_price_rel_mean(3.00, 6.00) == pytest.approx(0.5)
+
+    row = build_step_features(
+        history=buf_60,
+        target_date=target_dt,
+        sell_price=29.95,
+        price_rel_mean=compute_price_rel_mean(29.95, None),
+        cat_code=1,
+        store_code=2,
+        state_code=0,
+        location_mapped=True,
+    )
+
+    assert list(row.keys()) == FEATURE_COLUMNS
+    assert row["lag_1"] == pytest.approx(float(s.shift(1).iloc[idx]))
+    assert row["lag_7"] == pytest.approx(float(s.shift(7).iloc[idx]))
+    assert row["lag_14"] == pytest.approx(float(s.shift(14).iloc[idx]))
+    assert row["lag_28"] == pytest.approx(float(s.shift(28).iloc[idx]))
+    assert row["rmean_7"] == pytest.approx(float(shifted.rolling(7).mean().iloc[idx]))
+    assert row["rmean_14"] == pytest.approx(float(shifted.rolling(14).mean().iloc[idx]))
+    assert row["rmean_28"] == pytest.approx(float(shifted.rolling(28).mean().iloc[idx]))
+    assert row["rstd_7"] == pytest.approx(float(shifted.rolling(7).std().iloc[idx]))
+    assert row["rstd_28"] == pytest.approx(float(shifted.rolling(28).std().iloc[idx]))
+    assert row["wday"] == 1
+    assert row["is_weekend"] == 1
+    assert row["has_event"] == 0
+    assert row["snap_active"] == 1
+    assert row["price_rel_mean"] == 1.0
+
+
+@pytest.mark.unit
+def test_prediction_equivalence_and_day_offset_ordering(mock_registry) -> None:
+    """60d vs 28d trailing history produces identical outputs and ordered day_offset 1..H."""
+    sales_60 = [float((i % 5) + 3) for i in range(60)]
+    start_dt = date(2026, 12, 1)
+    res_60 = forecast(
+        ForecastRequest(
+            product_id="ELEC_1_001",
+            store_id="CA_1",
+            category="ELECTRONICS",
+            horizon_days=14,
+            sell_price=16.90,
+            recent_daily_sales=sales_60,
+            start_date=start_dt,
+        )
+    )
+    res_28 = forecast(
+        ForecastRequest(
+            product_id="ELEC_1_001",
+            store_id="CA_1",
+            category="ELECTRONICS",
+            horizon_days=14,
+            sell_price=16.90,
+            recent_daily_sales=sales_60[-28:],
+            start_date=start_dt,
+        )
+    )
+
+    assert [p.day_offset for p in res_60.daily_predictions] == list(range(1, 15))
+    assert res_60.daily_predictions == res_28.daily_predictions
+    assert res_60.predicted_daily_demand == res_28.predicted_daily_demand
+    assert res_60.predicted_total_demand == res_28.predicted_total_demand
 

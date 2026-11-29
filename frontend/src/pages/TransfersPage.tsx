@@ -4,10 +4,10 @@ import { api, extractErrorMessage } from '../api/client';
 import type { Location, Product, Transfer } from '../api/types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { EmptyState, ErrorBanner, LoadingSkeleton, Modal, PageHeader, StatusBadge } from '../components/UiPrimitives';
+import { DemoReadOnlyBadge, EmptyState, ErrorBanner, LoadingSkeleton, Modal, PageHeader, StatusBadge } from '../components/UiPrimitives';
 
 export const TransfersPage: React.FC = () => {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isDemo } = useAuth();
   const { showSuccess, showError } = useToast();
   const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -104,7 +104,7 @@ export const TransfersPage: React.FC = () => {
         title="Multi-Location Transfers"
         subtitle="Move stock across Warehouse → Distribution Centre → Retail Store with full receipt reconciliation."
         actions={
-          isAdmin && (
+          isAdmin ? (
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
@@ -112,7 +112,9 @@ export const TransfersPage: React.FC = () => {
             >
               <Plus className="h-4 w-4" /> New Transfer
             </button>
-          )
+          ) : isDemo ? (
+            <DemoReadOnlyBadge />
+          ) : undefined
         }
       />
 

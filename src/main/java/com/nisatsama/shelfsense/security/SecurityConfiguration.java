@@ -115,7 +115,7 @@ public class SecurityConfiguration {
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
                     .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                    .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/register").permitAll()
+                    .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/demo").permitAll()
                     .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                     .requestMatchers("/api/v1/accounts/**").hasRole("ADMIN")
                     .requestMatchers(HttpMethod.POST, "/api/v1/products/**", "/api/v1/locations/**",
@@ -137,7 +137,8 @@ public class SecurityConfiguration {
             .exceptionHandling(errors -> errors
                     .authenticationEntryPoint((request, response, exception) -> writeError(mapper, response, 401, "UNAUTHORIZED", "Authentication is required or the supplied token is invalid."))
                     .accessDeniedHandler((request, response, exception) -> writeError(mapper, response, 403, "FORBIDDEN", "You are not allowed to access this resource.")))
-            .addFilterAfter(new EnabledAccountFilter(accounts, mapper), AnonymousAuthenticationFilter.class);
+            .addFilterAfter(new EnabledAccountFilter(accounts, mapper), AnonymousAuthenticationFilter.class)
+            .addFilterAfter(new DemoReadOnlyFilter(mapper), EnabledAccountFilter.class);
         return http.build();
     }
 
@@ -159,6 +160,47 @@ public class SecurityConfiguration {
                 if (!enabled) {
                     SecurityContextHolder.clearContext();
                     writeError(mapper, response, HttpStatus.UNAUTHORIZED.value(), "UNAUTHORIZED", "The account is disabled or no longer exists.");
+                    return;
+                }
+            }
+            chain.doFilter(request, response);
+        }
+    }
+
+    /**
+     * Enforces strict read-only access (GET/HEAD/OPTIONS only, no admin routes) for server-signed demo JWTs.
+     */
+    static class DemoReadOnlyFilter extends OncePerRequestFilter {
+        private final ObjectMapper mapper;
+
+        DemoReadOnlyFilter(ObjectMapper mapper) {
+            this.mapper = mapper;
+        }
+
+        @Override
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+                throws ServletException, IOException {
+            var authentication = SecurityContextHolder.getContext().getAuthentication();
+            if (authentication != null && authentication.isAuthenticated()
+                    && authentication.getPrincipal() instanceof Jwt jwt
+                    && Boolean.TRUE.equals(jwt.getClaim("demo"))) {
+                String method = request.getMethod();
+                boolean isReadOnly = HttpMethod.GET.matches(method)
+                        || HttpMethod.HEAD.matches(method)
+                        || HttpMethod.OPTIONS.matches(method);
+                if (!isReadOnly) {
+                    writeError(mapper, response, HttpStatus.FORBIDDEN.value(), "FORBIDDEN",
+                            "Recruiter demo sessions are read-only. Modifying data is disabled.");
+                    return;
+                }
+                String uri = request.getRequestURI();
+                String contextPath = request.getContextPath();
+                String path = (contextPath != null && !contextPath.isEmpty() && uri.startsWith(contextPath))
+                        ? uri.substring(contextPath.length())
+                        : uri;
+                if (path.equals("/api/v1/accounts") || path.startsWith("/api/v1/accounts/")) {
+                    writeError(mapper, response, HttpStatus.FORBIDDEN.value(), "FORBIDDEN",
+                            "Administrative endpoints are inaccessible in recruiter demo mode.");
                     return;
                 }
             }

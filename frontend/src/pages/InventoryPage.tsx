@@ -4,14 +4,14 @@ import { api, extractErrorMessage } from '../api/client';
 import type { AdjustmentReason, InventoryItem, InventoryTransaction, Location, Product } from '../api/types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { EmptyState, ErrorBanner, LoadingSkeleton, Modal, PageHeader, StatusBadge } from '../components/UiPrimitives';
+import { DemoReadOnlyBadge, EmptyState, ErrorBanner, LoadingSkeleton, Modal, PageHeader, StatusBadge } from '../components/UiPrimitives';
 
 const REASONS: AdjustmentReason[] = [
   'CYCLE_COUNT', 'DAMAGE', 'SHRINKAGE', 'EXPIRY', 'RESTOCK_CORRECTION', 'RETURN_RESTOCK', 'OTHER',
 ];
 
 export const InventoryPage: React.FC = () => {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isDemo } = useAuth();
   const { showSuccess, showError } = useToast();
   const [tab, setTab] = useState<'stock' | 'ledger'>('stock');
   const [items, setItems] = useState<InventoryItem[]>([]);
@@ -101,7 +101,7 @@ export const InventoryPage: React.FC = () => {
         title="Inventory & Audit Ledger"
         subtitle="Track on-hand, reserved, and available stock alongside immutable transaction history."
         actions={
-          isAdmin && (
+          isAdmin ? (
             <button
               type="button"
               onClick={() => setInitModal(true)}
@@ -109,7 +109,9 @@ export const InventoryPage: React.FC = () => {
             >
               <Plus className="h-4 w-4" /> Initialize Stock
             </button>
-          )
+          ) : isDemo ? (
+            <DemoReadOnlyBadge />
+          ) : undefined
         }
       />
 

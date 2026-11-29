@@ -104,43 +104,37 @@ public class ReplenishmentService {
                     .filter(d -> d.compareTo(BigDecimal.ZERO) > 0)
                     .orElse(fallbackDailyDemand);
 
-            double demandDouble = avgDailyDemand.doubleValue();
-            int safetyStock = Math.max(1, (int) Math.ceil(demandDouble * Math.sqrt(defaultLeadTime) * 0.5));
-            int reorderPoint = (int) Math.ceil(demandDouble * defaultLeadTime) + safetyStock;
-            int targetStock = (int) Math.ceil(demandDouble * (defaultLeadTime + reviewPeriodDays)) + safetyStock;
+            Supplier preferredSupplier = inv.getProduct().getPreferredSupplier();
+            int effectiveLeadTime = (leadTimeDaysOverride == null && preferredSupplier != null)
+                    ? preferredSupplier.getLeadTimeDays()
+                    : defaultLeadTime;
 
-            int incomingFromPo = purchaseOrderRepository.sumIncomingQuantity(productId, locationId, OPEN_PO_STATUSES);
-            int incomingFromInTransit = transferRepository.sumIncomingInTransit(productId, locationId, IN_TRANSIT_TRANSFER_STATUSES);
-            int incomingFromApprovedTransfers = transferRepository.sumPendingRequested(productId, locationId, APPROVED_TRANSFER_STATUSES);
-            int incomingStock = incomingFromPo + incomingFromInTransit + incomingFromApprovedTransfers;
-
-            int available = inv.getAvailable();
-            int effectiveStock = available + incomingStock;
+            ReplenishmentCalculation calc = calculateMetrics(inv, avgDailyDemand, effectiveLeadTime, reviewPeriodDays);
 
             Optional<ReplenishmentRecommendation> existingPending = recommendationRepository
                     .findByProductIdAndLocationIdAndStatus(productId, locationId, ReplenishmentStatus.PENDING);
 
-            if (effectiveStock > reorderPoint) {
+            if (!calc.needsReplenishment()) {
                 continue;
             }
-
-            int recommendedQty = Math.max(1, targetStock - effectiveStock);
-            ReplenishmentPriority priority = computePriority(available, safetyStock, reorderPoint);
 
             ReplenishmentRecommendation rec = existingPending.orElseGet(ReplenishmentRecommendation::new);
             rec.setProduct(inv.getProduct());
             rec.setLocation(inv.getLocation());
-            rec.setCurrentOnHand(inv.getOnHand());
-            rec.setReservedStock(inv.getReserved());
-            rec.setAvailableStock(available);
-            rec.setIncomingStock(incomingStock);
+            rec.setCurrentOnHand(calc.currentOnHand());
+            rec.setReservedStock(calc.reservedStock());
+            rec.setAvailableStock(calc.availableStock());
+            rec.setIncomingStock(calc.incomingStock());
+            rec.setIncomingPoQuantity(calc.incomingPoQuantity());
+            rec.setIncomingTransferQuantity(calc.incomingTransferQuantity());
+            rec.setPreferredSupplier(preferredSupplier);
             rec.setAvgDailyDemand(avgDailyDemand.setScale(4, RoundingMode.HALF_UP));
-            rec.setLeadTimeDays(defaultLeadTime);
-            rec.setSafetyStock(safetyStock);
-            rec.setReorderPoint(reorderPoint);
-            rec.setTargetStock(targetStock);
-            rec.setRecommendedQuantity(recommendedQty);
-            rec.setPriority(priority);
+            rec.setLeadTimeDays(effectiveLeadTime);
+            rec.setSafetyStock(calc.safetyStock());
+            rec.setReorderPoint(calc.reorderPoint());
+            rec.setTargetStock(calc.targetStock());
+            rec.setRecommendedQuantity(calc.recommendedQuantity());
+            rec.setPriority(calc.priority());
             rec.setStatus(ReplenishmentStatus.PENDING);
             rec.setForecastId(latestForecast.map(DemandForecast::getId).orElse(null));
 
@@ -148,6 +142,72 @@ public class ReplenishmentService {
         }
 
         return activeOrUpdated;
+    }
+
+    /**
+     * Canonical replenishment calculation shared by live generation and demo data seeding:
+     * sums open POs and in-transit/approved transfers once, deducts reserved stock via available,
+     * and recommends restocking only when effective stock is at or below reorder point with positive deficit.
+     */
+    @Transactional(readOnly = true)
+    public ReplenishmentCalculation calculateMetrics(
+            Inventory inv,
+            BigDecimal avgDailyDemand,
+            int leadTimeDays,
+            int reviewPeriodDays
+    ) {
+        Long productId = inv.getProduct().getId();
+        Long locationId = inv.getLocation().getId();
+
+        int incomingFromPo = purchaseOrderRepository.sumIncomingQuantity(productId, locationId, OPEN_PO_STATUSES);
+        int incomingFromInTransit = transferRepository.sumIncomingInTransit(productId, locationId, IN_TRANSIT_TRANSFER_STATUSES);
+        int incomingFromApprovedTransfers = transferRepository.sumPendingRequested(productId, locationId, APPROVED_TRANSFER_STATUSES);
+        int incomingTransfers = incomingFromInTransit + incomingFromApprovedTransfers;
+        int incomingStock = incomingFromPo + incomingTransfers;
+
+        double demandDouble = avgDailyDemand.doubleValue();
+        int safetyStock = Math.max(1, (int) Math.ceil(demandDouble * Math.sqrt(leadTimeDays) * 0.5));
+        int reorderPoint = (int) Math.ceil(demandDouble * leadTimeDays) + safetyStock;
+        int targetStock = (int) Math.ceil(demandDouble * (leadTimeDays + reviewPeriodDays)) + safetyStock;
+
+        int available = inv.getAvailable();
+        int effectiveStock = available + incomingStock;
+        boolean needsReplenishment = effectiveStock <= reorderPoint && targetStock > effectiveStock;
+        int recommendedQuantity = Math.max(0, targetStock - effectiveStock);
+        ReplenishmentPriority priority = computePriority(available, safetyStock, reorderPoint);
+
+        return new ReplenishmentCalculation(
+                inv.getOnHand(),
+                inv.getReserved(),
+                available,
+                incomingFromPo,
+                incomingTransfers,
+                incomingStock,
+                effectiveStock,
+                safetyStock,
+                reorderPoint,
+                targetStock,
+                recommendedQuantity,
+                needsReplenishment,
+                priority
+        );
+    }
+
+    public record ReplenishmentCalculation(
+            int currentOnHand,
+            int reservedStock,
+            int availableStock,
+            int incomingPoQuantity,
+            int incomingTransferQuantity,
+            int incomingStock,
+            int effectiveStock,
+            int safetyStock,
+            int reorderPoint,
+            int targetStock,
+            int recommendedQuantity,
+            boolean needsReplenishment,
+            ReplenishmentPriority priority
+    ) {
     }
 
     public ReplenishmentRecommendation approve(Long id, Long supplierId, String notes) {

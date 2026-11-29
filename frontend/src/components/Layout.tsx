@@ -14,6 +14,7 @@ import {
   LogOut,
   Menu,
   X,
+  History,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { StatusBadge } from './UiPrimitives';
@@ -27,22 +28,23 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: <LayoutDashboard className="h-4 w-4" /> },
+  { to: '/demand-history', label: 'Historical Demand', icon: <History className="h-4 w-4" /> },
+  { to: '/forecasting', label: 'ML Forecasting', icon: <TrendingUp className="h-4 w-4" /> },
+  { to: '/replenishment', label: 'Replenishment', icon: <RefreshCw className="h-4 w-4" /> },
   { to: '/products', label: 'Products', icon: <Package className="h-4 w-4" /> },
   { to: '/locations', label: 'Locations', icon: <MapPin className="h-4 w-4" /> },
   { to: '/inventory', label: 'Inventory & Ledger', icon: <Boxes className="h-4 w-4" /> },
   { to: '/reservations', label: 'Reservations', icon: <BookmarkCheck className="h-4 w-4" /> },
   { to: '/transfers', label: 'Transfers', icon: <Truck className="h-4 w-4" /> },
   { to: '/procurement', label: 'Procurement', icon: <ShoppingCart className="h-4 w-4" /> },
-  { to: '/forecasting', label: 'Demand Forecasting', icon: <TrendingUp className="h-4 w-4" /> },
-  { to: '/replenishment', label: 'Replenishment', icon: <RefreshCw className="h-4 w-4" /> },
   { to: '/admin', label: 'Administration', icon: <ShieldCheck className="h-4 w-4" />, adminOnly: true },
 ];
 
 export const Layout: React.FC = () => {
-  const { user, isAdmin, logout } = useAuth();
+  const { user, isAdmin, isDemo, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const visibleItems = navItems.filter((item) => !item.adminOnly || isAdmin);
+  const visibleItems = navItems.filter((item) => !item.adminOnly || (isAdmin && !isDemo));
 
   const renderLinks = () => (
     <nav className="flex-1 space-y-1 px-3 py-4">
@@ -84,7 +86,13 @@ export const Layout: React.FC = () => {
         <div className="border-t border-slate-800 p-4">
           <div className="mb-2 flex items-center justify-between gap-2">
             <span className="truncate text-xs text-slate-300">{user?.loginIdentifier}</span>
-            {user && <StatusBadge status={user.role} />}
+            {isDemo ? (
+              <span className="inline-flex shrink-0 items-center rounded-full border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-amber-200">
+                DEMO MODE
+              </span>
+            ) : (
+              user && <StatusBadge status={user.role} />
+            )}
           </div>
           <button
             type="button"
@@ -92,7 +100,7 @@ export const Layout: React.FC = () => {
             className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
           >
             <LogOut className="h-3.5 w-3.5" />
-            Sign out
+            {isDemo ? 'Exit Demo' : 'Sign out'}
           </button>
         </div>
       </aside>
@@ -126,9 +134,29 @@ export const Layout: React.FC = () => {
           </button>
           <span className="font-semibold text-slate-900">ShelfSense</span>
           <button type="button" onClick={logout} className="text-xs font-medium text-slate-600">
-            Logout
+            {isDemo ? 'Exit Demo' : 'Logout'}
           </button>
         </header>
+        {isDemo && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200 bg-amber-50 px-6 py-2.5 text-xs text-amber-900"
+          >
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold tracking-wide text-amber-900">
+                DEMO MODE
+              </span>
+              <span>You are exploring a read-only demonstration environment. Changes are disabled.</span>
+            </div>
+            <button
+              type="button"
+              onClick={logout}
+              className="rounded-md border border-amber-300 bg-white px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+            >
+              Exit Demo
+            </button>
+          </div>
+        )}
         <main className="mx-auto w-full max-w-7xl flex-1 p-6">
           <Outlet />
         </main>

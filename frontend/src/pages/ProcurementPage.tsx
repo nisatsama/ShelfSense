@@ -4,10 +4,10 @@ import { api, extractErrorMessage } from '../api/client';
 import type { Location, Product, PurchaseOrder, Supplier } from '../api/types';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { EmptyState, ErrorBanner, LoadingSkeleton, Modal, PageHeader, StatusBadge } from '../components/UiPrimitives';
+import { DemoReadOnlyBadge, EmptyState, ErrorBanner, LoadingSkeleton, Modal, PageHeader, StatusBadge } from '../components/UiPrimitives';
 
 export const ProcurementPage: React.FC = () => {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isDemo } = useAuth();
   const { showSuccess, showError } = useToast();
   const [tab, setTab] = useState<'orders' | 'suppliers'>('orders');
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
@@ -149,7 +149,7 @@ export const ProcurementPage: React.FC = () => {
         title="Procurement & Goods Receipt"
         subtitle="Manage suppliers, purchase order approvals, and partial or full delivery receipts."
         actions={
-          isAdmin && (
+          isAdmin ? (
             <>
               <button
                 type="button"
@@ -166,7 +166,9 @@ export const ProcurementPage: React.FC = () => {
                 <Plus className="h-4 w-4" /> New Purchase Order
               </button>
             </>
-          )
+          ) : isDemo ? (
+            <DemoReadOnlyBadge />
+          ) : undefined
         }
       />
 

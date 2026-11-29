@@ -11,10 +11,21 @@ import org.springframework.stereotype.Service;
 @Service
 public class AccountUserDetailsService implements UserDetailsService {
     private final AccountRepository accounts;
-    public AccountUserDetailsService(AccountRepository accounts) { this.accounts = accounts; }
+    private final DemoProperties demoProperties;
 
-    @Override public UserDetails loadUserByUsername(String username) {
-        Account account = accounts.findByLoginIdentifier(Account.normalize(username))
+    public AccountUserDetailsService(AccountRepository accounts, DemoProperties demoProperties) {
+        this.accounts = accounts;
+        this.demoProperties = demoProperties;
+    }
+
+    @Override
+    public UserDetails loadUserByUsername(String username) {
+        String normalized = Account.normalize(username);
+        String demoIdentifier = demoProperties.getAccountIdentifier();
+        if (demoIdentifier != null && demoIdentifier.equals(normalized)) {
+            throw new UsernameNotFoundException("Invalid credentials");
+        }
+        Account account = accounts.findByLoginIdentifier(normalized)
                 .orElseThrow(() -> new UsernameNotFoundException("Invalid credentials"));
         return User.withUsername(account.getLoginIdentifier())
                 .password(account.getPasswordHash()).roles(account.getRole().name())

@@ -2,10 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { Plus, Check, RotateCcw } from 'lucide-react';
 import { api, extractErrorMessage } from '../api/client';
 import type { Location, Product, Reservation } from '../api/types';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { EmptyState, ErrorBanner, LoadingSkeleton, Modal, PageHeader, StatusBadge } from '../components/UiPrimitives';
+import { DemoReadOnlyBadge, EmptyState, ErrorBanner, LoadingSkeleton, Modal, PageHeader, StatusBadge } from '../components/UiPrimitives';
 
 export const ReservationsPage: React.FC = () => {
+  const { isDemo } = useAuth();
   const { showSuccess, showError } = useToast();
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -44,6 +46,7 @@ export const ReservationsPage: React.FC = () => {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isDemo) return;
     try {
       await api.post('/api/v1/reservations', {
         productId: Number(productId),
@@ -59,6 +62,7 @@ export const ReservationsPage: React.FC = () => {
   };
 
   const act = async (id: number, action: 'confirm' | 'release') => {
+    if (isDemo) return;
     try {
       await api.put(`/api/v1/reservations/${id}/${action}`);
       showSuccess(action === 'confirm' ? 'Reservation confirmed.' : 'Reservation released.');
@@ -74,13 +78,17 @@ export const ReservationsPage: React.FC = () => {
         title="Inventory Reservations"
         subtitle="Create, confirm, or release time-bounded stock holds scoped to your account."
         actions={
-          <button
-            type="button"
-            onClick={() => setModalOpen(true)}
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
-          >
-            <Plus className="h-4 w-4" /> Reserve Stock
-          </button>
+          isDemo ? (
+            <DemoReadOnlyBadge />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setModalOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+            >
+              <Plus className="h-4 w-4" /> Reserve Stock
+            </button>
+          )
         }
       />
 
@@ -131,22 +139,26 @@ export const ReservationsPage: React.FC = () => {
                   </td>
                   <td className="px-4 py-3 text-right">
                     {r.status === 'ACTIVE' && (
-                      <div className="inline-flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => act(r.id, 'confirm')}
-                          className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500"
-                        >
-                          <Check className="h-3 w-3" /> Confirm
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => act(r.id, 'release')}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                        >
-                          <RotateCcw className="h-3 w-3" /> Release
-                        </button>
-                      </div>
+                      isDemo ? (
+                        <span className="text-xs text-slate-400">Disabled in recruiter demo mode.</span>
+                      ) : (
+                        <div className="inline-flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => act(r.id, 'confirm')}
+                            className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500"
+                          >
+                            <Check className="h-3 w-3" /> Confirm
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => act(r.id, 'release')}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                          >
+                            <RotateCcw className="h-3 w-3" /> Release
+                          </button>
+                        </div>
+                      )
                     )}
                   </td>
                 </tr>

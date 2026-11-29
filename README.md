@@ -28,7 +28,7 @@ It enables retailers to manage products and stock across multiple locations, coo
 - [ML Health](https://shelfsense-ml-api.onrender.com/health)
 - [ML API Documentation](https://shelfsense-ml-api.onrender.com/docs)
 
-The application requires an administrator account provisioned through the administrator bootstrap configuration. Demo login credentials are not published in this repository.
+The application supports one-click passwordless **Recruiter Live Demo** access (`Explore Live Demo →` on the [Login Page](https://shelf-sense-wine.vercel.app/login)) backed by a dedicated, physically isolated demo backend (`SPRING_PROFILES_ACTIVE=demo`) + separate PostgreSQL database and strictly read-only `USER` JWTs (`demo=true`), while the operational backend keeps `SHELF_SENSE_DEMO_ENABLED=false`. The demo includes an enterprise retail dataset (120 products, 7 locations, 500+ inventory records, 29,400 daily historical demand observations, real FastAPI `ML_SERVICE` predictions, and forecast-driven replenishment recommendations) across a 4-stage interactive walkthrough (**Executive Overview**, **Historical Demand**, **ML Forecasting**, and **Replenishment**). Administrator bootstrap remains out-of-band via configuration; administrator credentials are never published in this repository. See [Recruiter Live Demo Guide](docs/RECRUITER_DEMO.md) and [Demo Deployment Guide](docs/DEMO_DEPLOYMENT.md) for architecture and deployment details.
 
 ---
 
@@ -692,6 +692,8 @@ ShelfSense/
 | [ML Pipeline](docs/ML_PIPELINE.md) | Training methodology and evaluation |
 | [Dataset Documentation](docs/DATASET.md) | Walmart M5 dataset and limitations |
 | [Admin Bootstrap](docs/ADMIN_BOOTSTRAP.md) | Initial administrator provisioning |
+| [Recruiter Live Demo](docs/RECRUITER_DEMO.md) | One-click read-only demo auth, data seeding, and Option A architecture |
+| [Demo Deployment Guide](docs/DEMO_DEPLOYMENT.md) | Isolated Option A Render demo service, PostgreSQL, ML, and Vercel setup |
 | [Engineering Progress](docs/ANTIGRAVITY_PROGRESS.md) | Implementation milestones and verification results |
 
 ---

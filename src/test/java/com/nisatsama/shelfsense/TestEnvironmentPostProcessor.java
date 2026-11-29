@@ -9,6 +9,7 @@ import java.io.BufferedReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
@@ -17,26 +18,42 @@ public class TestEnvironmentPostProcessor implements EnvironmentPostProcessor {
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+        boolean isDemoProfile = Arrays.asList(environment.getActiveProfiles()).contains("demo");
         Map<String, Object> properties = new HashMap<>();
 
-        String dbPassword = environment.getProperty("spring.datasource.password");
-        if (dbPassword == null || dbPassword.isBlank()) {
-            String postgresPassword = environment.getProperty("POSTGRES_PASSWORD");
-            if (postgresPassword != null && !postgresPassword.isBlank()) {
-                properties.put("spring.datasource.password", postgresPassword);
-            } else {
-                loadFromDotEnv(properties);
+        if (!isDemoProfile) {
+            String dbPassword = environment.getProperty("spring.datasource.password");
+            if (dbPassword == null || dbPassword.isBlank()) {
+                String postgresPassword = environment.getProperty("POSTGRES_PASSWORD");
+                if (postgresPassword != null && !postgresPassword.isBlank()) {
+                    properties.put("spring.datasource.password", postgresPassword);
+                } else {
+                    loadFromDotEnv(properties);
+                }
             }
-        }
 
-        String jwtSecret = environment.getProperty("shelfsense.security.jwt.secret");
-        if (jwtSecret == null || jwtSecret.isBlank()) {
-            String testSecret = Base64.getEncoder().encodeToString("shelfsense-test-jwt-secret-key-32bytes!".getBytes(StandardCharsets.UTF_8));
-            properties.put("shelfsense.security.jwt.secret", testSecret);
+            String jwtSecret = environment.getProperty("shelfsense.security.jwt.secret");
+            if (jwtSecret == null || jwtSecret.isBlank()) {
+                String testSecret = Base64.getEncoder().encodeToString("shelfsense-test-jwt-secret-key-32bytes!".getBytes(StandardCharsets.UTF_8));
+                properties.put("shelfsense.security.jwt.secret", testSecret);
+            }
         }
 
         if (!properties.isEmpty()) {
             environment.getPropertySources().addFirst(new MapPropertySource("shelfsenseTestDefaults", properties));
+        }
+
+        // Keep each cached Spring test ApplicationContext's Hikari pool compact so ~10+ distinct
+        // integration test contexts stay well below PostgreSQL's default max_connections=100.
+        Map<String, Object> poolDefaults = new HashMap<>();
+        if (!environment.containsProperty("spring.datasource.hikari.maximum-pool-size")) {
+            poolDefaults.put("spring.datasource.hikari.maximum-pool-size", 3);
+        }
+        if (!environment.containsProperty("spring.datasource.hikari.minimum-idle")) {
+            poolDefaults.put("spring.datasource.hikari.minimum-idle", 1);
+        }
+        if (!poolDefaults.isEmpty()) {
+            environment.getPropertySources().addLast(new MapPropertySource("shelfsenseTestPoolDefaults", poolDefaults));
         }
     }
 

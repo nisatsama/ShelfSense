@@ -8,19 +8,21 @@ import java.util.Optional;
 
 public interface ReplenishmentRecommendationRepository extends JpaRepository<ReplenishmentRecommendation, Long> {
 
-    @EntityGraph(attributePaths = {"product", "location"})
+    @EntityGraph(attributePaths = {"product", "product.preferredSupplier", "location", "preferredSupplier"})
     List<ReplenishmentRecommendation> findAllByOrderByUpdatedAtDescIdDesc();
 
-    @EntityGraph(attributePaths = {"product", "location"})
+    @EntityGraph(attributePaths = {"product", "product.preferredSupplier", "location", "preferredSupplier"})
     List<ReplenishmentRecommendation> findByStatusOrderByUpdatedAtDescIdDesc(ReplenishmentStatus status);
 
-    @EntityGraph(attributePaths = {"product", "location"})
+    @EntityGraph(attributePaths = {"product", "product.preferredSupplier", "location", "preferredSupplier"})
     Optional<ReplenishmentRecommendation> findByProductIdAndLocationIdAndStatus(
             Long productId, Long locationId, ReplenishmentStatus status
     );
 
-    @EntityGraph(attributePaths = {"product", "location"})
+    @EntityGraph(attributePaths = {"product", "product.preferredSupplier", "location", "preferredSupplier"})
     Optional<ReplenishmentRecommendation> findDetailedById(Long id);
 
     long countByStatus(ReplenishmentStatus status);
+
+    boolean existsByProductIdAndLocationIdAndStatus(Long productId, Long locationId, ReplenishmentStatus status);
 }

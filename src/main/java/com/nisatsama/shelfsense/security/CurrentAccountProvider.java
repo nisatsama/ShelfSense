@@ -60,4 +60,13 @@ public class CurrentAccountProvider {
     public boolean isAdmin(Account account) {
         return account != null && account.getRole() == AccountRole.ADMIN;
     }
+
+    public boolean isDemoSession() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.isAuthenticated()
+                && authentication.getPrincipal() instanceof Jwt jwt) {
+            return Boolean.TRUE.equals(jwt.getClaim("demo"));
+        }
+        return false;
+    }
 }

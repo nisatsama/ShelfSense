@@ -1,6 +1,7 @@
 package com.nisatsama.shelfsense.replenishment;
 
 import com.nisatsama.shelfsense.location.Location;
+import com.nisatsama.shelfsense.procurement.Supplier;
 import com.nisatsama.shelfsense.product.Product;
 import jakarta.persistence.*;
 
@@ -34,6 +35,16 @@ public class ReplenishmentRecommendation {
 
     @Column(name = "incoming_stock", nullable = false)
     private int incomingStock;
+
+    @Column(name = "incoming_po_quantity", nullable = false)
+    private int incomingPoQuantity;
+
+    @Column(name = "incoming_transfer_quantity", nullable = false)
+    private int incomingTransferQuantity;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "preferred_supplier_id")
+    private Supplier preferredSupplier;
 
     @Column(name = "avg_daily_demand", nullable = false, precision = 12, scale = 4)
     private BigDecimal avgDailyDemand;
@@ -105,6 +116,12 @@ public class ReplenishmentRecommendation {
     public void setAvailableStock(int availableStock) { this.availableStock = availableStock; }
     public int getIncomingStock() { return incomingStock; }
     public void setIncomingStock(int incomingStock) { this.incomingStock = incomingStock; }
+    public int getIncomingPoQuantity() { return incomingPoQuantity; }
+    public void setIncomingPoQuantity(int incomingPoQuantity) { this.incomingPoQuantity = incomingPoQuantity; }
+    public int getIncomingTransferQuantity() { return incomingTransferQuantity; }
+    public void setIncomingTransferQuantity(int incomingTransferQuantity) { this.incomingTransferQuantity = incomingTransferQuantity; }
+    public Supplier getPreferredSupplier() { return preferredSupplier; }
+    public void setPreferredSupplier(Supplier preferredSupplier) { this.preferredSupplier = preferredSupplier; }
     public BigDecimal getAvgDailyDemand() { return avgDailyDemand; }
     public void setAvgDailyDemand(BigDecimal avgDailyDemand) { this.avgDailyDemand = avgDailyDemand; }
     public int getLeadTimeDays() { return leadTimeDays; }

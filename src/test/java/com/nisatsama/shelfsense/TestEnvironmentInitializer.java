@@ -8,6 +8,7 @@ import java.io.BufferedReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
@@ -16,6 +17,9 @@ public class TestEnvironmentInitializer implements ApplicationContextInitializer
 
     @Override
     public void initialize(ConfigurableApplicationContext applicationContext) {
+        if (Arrays.asList(applicationContext.getEnvironment().getActiveProfiles()).contains("demo")) {
+            return;
+        }
         Map<String, String> properties = new HashMap<>();
 
         String dbPassword = applicationContext.getEnvironment().getProperty("spring.datasource.password");

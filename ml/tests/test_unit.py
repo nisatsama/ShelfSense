@@ -268,3 +268,49 @@ def test_empty_and_short_history_padding(mock_registry) -> None:
     assert len(res_short.daily_predictions) == 28
     assert res_short.predicted_total_demand > 0
 
+
+@pytest.mark.unit
+def test_fastapi_batch_covers_retail_categories_and_finite_outputs(mock_registry) -> None:
+    """Verifies multi-category batch forecasts return finite non-negative daily predictions."""
+    categories = ["GROCERY", "BEVERAGES", "PERSONAL_CARE", "HOUSEHOLD", "ELECTRONICS", "STATIONERY"]
+    batch_req = BatchForecastRequest(
+        requests=[
+            ForecastRequest(
+                product_id=f"SKU-{idx}",
+                store_id="CA_1" if idx % 2 == 0 else "TX_1",
+                category=cat,
+                horizon_days=28,
+                sell_price=5.0 + idx,
+                recent_daily_sales=[2.0, 3.0, 4.0, 3.0, 5.0, 6.0, 4.0],
+            )
+            for idx, cat in enumerate(categories)
+        ]
+    )
+    res = forecast_batch(batch_req)
+    assert res.count == len(categories)
+    assert res.model_version == "shelfsense-m5-test-mock"
+    for item in res.predictions:
+        assert item.horizon_days == 28
+        assert len(item.daily_predictions) == 28
+        assert np.isfinite(item.predicted_daily_demand) and item.predicted_daily_demand >= 0
+        assert np.isfinite(item.predicted_total_demand) and item.predicted_total_demand >= 0
+        assert all(np.isfinite(pt.predicted_demand) and pt.predicted_demand >= 0 for pt in item.daily_predictions)
+
+
+@pytest.mark.unit
+def test_batch_and_input_validation_rejects_invalid_values() -> None:
+    """Rejects NaN/Inf sales history, empty batches, and over-limit batches."""
+    with pytest.raises(ValidationError):
+        ForecastRequest(product_id="SKU-NAN", store_id="CA_1", recent_daily_sales=[1.0, float("nan"), 2.0])
+
+    with pytest.raises(ValidationError):
+        ForecastRequest(product_id="SKU-INF", store_id="CA_1", recent_daily_sales=[1.0, float("inf")])
+
+    with pytest.raises(ValidationError):
+        BatchForecastRequest(requests=[])
+
+    with pytest.raises(ValidationError):
+        BatchForecastRequest(
+            requests=[ForecastRequest(product_id=f"SKU-{i}", store_id="CA_1") for i in range(101)]
+        )
+

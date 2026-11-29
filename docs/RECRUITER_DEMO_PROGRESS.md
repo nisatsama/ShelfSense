@@ -1,7 +1,7 @@
-# Recruiter Live Demo Mode — Implementation Progress
+# Recruiter Live Demo Mode â€” Implementation Progress
 
-**Current Branch:** `feature/recruiter-demo-access`  
-**Base Commit:** `eead159` (`origin/main` — `Merge pull request #8 from nisatsama/fix/shelfsense-engineering-hardening`)  
+**Current Branch:** `feature/recruiter-demo-access`
+**Base Commit:** `eead159` (`origin/main` â€” `Merge pull request #8 from nisatsama/fix/shelfsense-engineering-hardening`)
 **Last Updated:** 2026-11-29
 
 ---
@@ -22,7 +22,7 @@
 | **M1** | Backend demo authentication (`POST /api/v1/auth/demo`), config (`SHELF_SENSE_DEMO_ENABLED`), `JwtTokenService` `demo=true` claim, `/auth/me` `demo` flag | **COMPLETED** | `9b3f385` |
 | **M2** | Backend read-only security enforcement filter (`DemoReadOnlyFilter`) blocking `POST`/`PUT`/`PATCH`/`DELETE` and `/api/v1/accounts/**` for `demo=true` JWTs | **COMPLETED** | `f9d83f2` |
 | **M3** | Idempotent demo account (`demo@shelfsense.local`) and realistic sample data provisioning (`DemoDataSeeder`, `DemoSeedRunner`) preserving invariants & ledger | **COMPLETED** | `df44158` |
-| **M4** | Frontend `AuthContext` demo integration, `LoginPage` `Explore Live Demo →` button, `Layout` `DEMO MODE` banner/badge & `Exit Demo`, read-only guards on all pages | **COMPLETED** | `6fb5f77` |
+| **M4** | Frontend `AuthContext` demo integration, `LoginPage` `Explore Live Demo â†’` button, `Layout` `DEMO MODE` banner/badge & `Exit Demo`, read-only guards on all pages | **COMPLETED** | `6fb5f77` |
 | **M5 (Tests & Config)** | Expanded HTTP security & tamper/header-forgery tests, `.env.example` & `docker-compose.yml` demo configuration, full-stack verification | **COMPLETED** | `cd6e082` |
 | **M5 (Docs)** | Added `docs/RECRUITER_DEMO.md`, updated `README.md`, `docs/API.md`, `docs/ARCHITECTURE.md`, and finalized progress report | **COMPLETED** | `c5c7447` |
 | **Pre-Merge Fixes** | Guarded demo transfer/seeder against pre-existing stock, blocked password login for `demo@shelfsense.local`, restored `frontend/tsconfig.tsbuildinfo` to `origin/main`, added 5 backend integration tests | **COMPLETED** | `d6aae50` |
@@ -133,7 +133,7 @@ All automated test suites were executed after the final code/test edit:
 | **Frontend Unit & Workflow Tests (Vitest)** | `cd frontend && npm test` | **25/25 PASSED** (`App.test.tsx`: 3, `Workflows.test.tsx`: 9, `RecruiterDemo.test.tsx`: 9, `Phase2Walkthrough.test.tsx`: 4) |
 | **Frontend Production Build (TypeScript + Vite)** | `cd frontend && npm run build` | **PASSED** (`tsc -b && vite build`, 2083 modules) |
 | **ML Service (Python / FastAPI / Pytest)** | `cd ml && .\.venv\Scripts\python.exe -m pytest tests -v` | **16/16 PASSED** (`test_unit.py`: 13, `test_integration.py`: 3) |
-| **Total Automated Tests** | — | **127/127 PASSED** |
+| **Total Automated Tests** | â€” | **127/127 PASSED** |
 
 ---
 

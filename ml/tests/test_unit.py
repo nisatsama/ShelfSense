@@ -431,3 +431,22 @@ def test_snap_schedules_and_demo_category_store_mappings(mock_registry) -> None:
     assert _encode_category("PERSONAL_CARE", cat_map, 0) == cat_map["HOUSEHOLD"]
     assert _encode_category("STATIONERY", cat_map, 0) == cat_map["HOUSEHOLD"]
 
+
+@pytest.mark.unit
+def test_snap_schedules_match_java_canonical_definition() -> None:
+    """Ensures Python inference M5_SNAP_DAYS_BY_STATE matches Java seeder src/main/resources/m5_snap_schedules.json."""
+    import json
+    from pathlib import Path
+    from src.api.main import M5_SNAP_DAYS_BY_STATE
+
+    shared_path = Path(__file__).resolve().parents[2] / "src" / "main" / "resources" / "m5_snap_schedules.json"
+    assert shared_path.exists(), f"Missing canonical SNAP schedule file: {shared_path}"
+    java_schedules = json.loads(shared_path.read_text(encoding="utf-8"))
+
+    assert set(java_schedules.keys()) == set(M5_SNAP_DAYS_BY_STATE.keys())
+    for state, days in java_schedules.items():
+        assert frozenset(days) == M5_SNAP_DAYS_BY_STATE[state]
+        for day in range(1, 32):
+            dt = date(2026, 5, day)
+            assert compute_snap_active(state, dt, True) == (1 if day in days else 0)
+

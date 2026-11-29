@@ -194,4 +194,49 @@ class RecruiterDemoMlEndToEndContractTests {
         List<DemandForecast> dbForecasts = forecastRepository.findAll();
         assertThat(dbForecasts).hasSize(68);
     }
+
+    @Test
+    void historicalDemandSeederAndInferenceAgreeOnStateSpecificCaAndTxSnapSchedules() throws Exception {
+        // Verify CA_1..CA_3 vs TX_1 schedule definitions across representative dates and Python main.py
+        List<Integer> snapDays = List.of(1, 2, 5, 10, 11, 13, 15, 16, 28);
+        for (int day : snapDays) {
+            LocalDate date = LocalDate.of(2026, 5, day);
+            boolean caExpected = day <= 10;
+            boolean txExpected = Set.of(1, 3, 5, 6, 7, 9, 11, 12, 13, 15).contains(day);
+
+            assertThat(com.nisatsama.shelfsense.demo.M5SnapSchedule.isSnapActive("CA_1", date)).isEqualTo(caExpected);
+            assertThat(com.nisatsama.shelfsense.demo.M5SnapSchedule.isSnapActive("CA_2", date)).isEqualTo(caExpected);
+            assertThat(com.nisatsama.shelfsense.demo.M5SnapSchedule.isSnapActive("CA_3", date)).isEqualTo(caExpected);
+            assertThat(com.nisatsama.shelfsense.demo.M5SnapSchedule.isSnapActive("TX_1", date)).isEqualTo(txExpected);
+        }
+
+        // Verify TX_1 vs CA_1 historical demand seeder responds differently on TX-off day (May 2) and TX-on day (May 13)
+        int txOffDayUnits = invokeComputeDailyUnits("TX_1", LocalDate.of(2026, 5, 2));
+        int caOnSameDayUnits = invokeComputeDailyUnits("CA_1", LocalDate.of(2026, 5, 2));
+        int txOnDayUnits = invokeComputeDailyUnits("TX_1", LocalDate.of(2026, 5, 13));
+        int caOffSameDayUnits = invokeComputeDailyUnits("CA_1", LocalDate.of(2026, 5, 13));
+        assertThat(txOffDayUnits).isLessThan(caOnSameDayUnits);
+        assertThat(txOnDayUnits).isGreaterThan(caOffSameDayUnits);
+
+        // Parse Python M5_SNAP_DAYS_BY_STATE in ml/src/api/main.py to ensure zero drift between Java and FastAPI
+        String pySource = java.nio.file.Files.readString(java.nio.file.Path.of("ml/src/api/main.py"));
+        assertThat(pySource).contains("\"CA\": frozenset(range(1, 11))");
+        assertThat(pySource).contains("\"TX\": frozenset({1, 3, 5, 6, 7, 9, 11, 12, 13, 15})");
+        assertThat(pySource).contains("\"WI\": frozenset({2, 3, 5, 6, 8, 9, 11, 12, 14, 15})");
+    }
+
+    private static int invokeComputeDailyUnits(String locationCode, LocalDate date) throws Exception {
+        var method = com.nisatsama.shelfsense.demo.DemoHistoricalDemandSeeder.class.getDeclaredMethod(
+                "computeDailyUnits", double.class, int.class, LocalDate.class, String.class, double.class, double.class, java.util.Random.class
+        );
+        method.setAccessible(true);
+        // Zero Gaussian noise so pure deterministic SNAP boost ratio (1.09 vs 0.97) is isolated cleanly
+        java.util.Random zeroNoiseRng = new java.util.Random(0L) {
+            @Override
+            public double nextGaussian() {
+                return 0.0;
+            }
+        };
+        return (int) method.invoke(null, 50.0, 0, date, locationCode, 0.0, 0.0, zeroNoiseRng);
+    }
 }

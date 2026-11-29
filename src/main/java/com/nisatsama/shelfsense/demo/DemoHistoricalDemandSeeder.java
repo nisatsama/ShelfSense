@@ -142,7 +142,15 @@ public class DemoHistoricalDemandSeeder {
 
             for (int day = 0; day < HISTORY_DAYS; day++) {
                 LocalDate date = startDate.plusDays(day);
-                int units = computeDailyUnits(series.baseRate(), day, date, phaseShift, trendSlope, rng);
+                int units = computeDailyUnits(
+                        series.baseRate(),
+                        day,
+                        date,
+                        series.location().getCode(),
+                        phaseShift,
+                        trendSlope,
+                        rng
+                );
                 BigDecimal revenue = unitPrice.multiply(BigDecimal.valueOf(units)).setScale(2, RoundingMode.HALF_UP);
 
                 batchArgs.add(new Object[]{
@@ -218,10 +226,11 @@ public class DemoHistoricalDemandSeeder {
         return inserted != null ? inserted : 0;
     }
 
-    private static int computeDailyUnits(
+    static int computeDailyUnits(
             double baseRate,
             int dayIndex,
             LocalDate date,
+            String locationCode,
             double phaseShift,
             double trendSlope,
             Random rng
@@ -234,7 +243,7 @@ public class DemoHistoricalDemandSeeder {
             case MONDAY -> 0.90;
             default -> 0.96;
         };
-        double snapBoost = date.getDayOfMonth() <= 10 ? 1.09 : 0.97;
+        double snapBoost = M5SnapSchedule.isSnapActive(locationCode, date) ? 1.09 : 0.97;
         double seasonalWave = 1.0 + 0.15 * Math.sin((2.0 * Math.PI * dayIndex / 90.0) + phaseShift);
         double trendMult = 1.0 + trendSlope * ((double) dayIndex / HISTORY_DAYS);
 

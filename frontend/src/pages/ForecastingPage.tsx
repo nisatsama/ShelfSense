@@ -92,12 +92,13 @@ export const ForecastingPage: React.FC = () => {
 
       const qProd = searchParams.get('productId');
       const qLoc = searchParams.get('locationId');
+      const hasQueryFilter = Boolean(qProd || qLoc);
       const matched = fcList.find(
         (f) =>
           (!qProd || f.productId === Number(qProd)) &&
           (!qLoc || f.locationId === Number(qLoc))
       );
-      setSelected(matched || fcList[0] || null);
+      setSelected(hasQueryFilter ? matched || null : matched || fcList[0] || null);
     } catch (err) {
       setError(extractErrorMessage(err, 'Failed to load forecasting intelligence.'));
     } finally {
@@ -119,7 +120,12 @@ export const ForecastingPage: React.FC = () => {
   }, [forecasts, filterProductId, filterLocationId, filterSource]);
 
   useEffect(() => {
-    if (filteredForecasts.length === 0) return;
+    if (filteredForecasts.length === 0) {
+      if (selected !== null) {
+        setSelected(null);
+      }
+      return;
+    }
     if (!selected || !filteredForecasts.some((f) => f.id === selected.id)) {
       setSelected(filteredForecasts[0]);
     }
@@ -247,9 +253,20 @@ export const ForecastingPage: React.FC = () => {
 
   if (loading) return <LoadingSkeleton rows={6} />;
 
-  const metrics = modelInfo?.metadata?.test_metrics;
+  const oneStepMetrics =
+    modelInfo?.evaluation?.one_step_ahead_teacher_forced_reference ?? modelInfo?.metadata?.test_metrics;
+  const oneStepMa28 = modelInfo?.metadata?.test_baselines?.baseline_ma28;
+  const rec14Metrics = modelInfo?.evaluation?.horizon_14_day?.recursive_hgbr;
+  const ma28_14 = modelInfo?.evaluation?.horizon_14_day?.baseline_ma28;
+  const rec28Metrics = modelInfo?.evaluation?.horizon_28_day?.recursive_hgbr;
+  const ma28_28 = modelInfo?.evaluation?.horizon_28_day?.baseline_ma28;
+  const mlCount =
+    provisioningStatus?.mlForecastCount ?? forecasts.filter((f) => f.source === 'ML_SERVICE').length;
+  const baselineCount =
+    provisioningStatus?.baselineForecastCount ?? forecasts.filter((f) => f.source !== 'ML_SERVICE').length;
   const actualVsPred = modelInfo?.evaluation?.daily_actual_vs_predicted ?? [];
   const mlUnavailable = modelInfo?.status !== 'READY';
+  const hasActiveFilter = Boolean(filterProductId || filterLocationId || filterSource);
 
   return (
     <div>
@@ -312,30 +329,49 @@ export const ForecastingPage: React.FC = () => {
         />
         <StatCard
           label="Persisted Forecasts"
-          value={provisioningStatus?.mlForecastCount ?? forecasts.filter((f) => f.source === 'ML_SERVICE').length}
-          helper={`${provisioningStatus?.baselineForecastCount ?? forecasts.filter((f) => f.source !== 'ML_SERVICE').length} baseline · Provision: ${provisioningStatus?.status ?? 'READY'}`}
+          value={`${mlCount} ML / ${baselineCount} Base`}
+          helper={`${mlCount} of 140 store series forecasted · Provision: ${provisioningStatus?.status ?? 'READY'}`}
           tone="info"
         />
         <StatCard
-          label="Test MAE"
-          value={typeof metrics?.mae === 'number' ? metrics.mae.toFixed(3) : '—'}
-          helper="Held-out 28d units/day"
+          label="1-Step WAPE (Teacher-Forced)"
+          value={typeof oneStepMetrics?.wape === 'number' ? `${(oneStepMetrics.wape * 100).toFixed(1)}%` : '—'}
+          helper={
+            typeof oneStepMetrics?.mae === 'number'
+              ? `MAE ${oneStepMetrics.mae.toFixed(3)} · true prior lags`
+              : 'Uses true prior test lags'
+          }
         />
         <StatCard
-          label="Test RMSE"
-          value={typeof metrics?.rmse === 'number' ? metrics.rmse.toFixed(3) : '—'}
-          helper="Root mean squared error"
-        />
-        <StatCard
-          label="Test WAPE"
-          value={typeof metrics?.wape === 'number' ? `${(metrics.wape * 100).toFixed(1)}%` : '—'}
-          helper="Weighted absolute % error"
+          label="Recursive 14d WAPE"
+          value={typeof rec14Metrics?.wape === 'number' ? `${(rec14Metrics.wape * 100).toFixed(1)}%` : '—'}
+          helper={
+            typeof ma28_14?.wape === 'number'
+              ? `MA28 baseline: ${(ma28_14.wape * 100).toFixed(1)}%`
+              : 'Multi-step autoregressive rollout'
+          }
           tone="info"
         />
         <StatCard
-          label="Test Bias"
-          value={typeof metrics?.bias === 'number' ? `${metrics.bias >= 0 ? '+' : ''}${metrics.bias.toFixed(3)}` : '—'}
-          helper="Mean(pred − actual)"
+          label="Recursive 28d WAPE"
+          value={typeof rec28Metrics?.wape === 'number' ? `${(rec28Metrics.wape * 100).toFixed(1)}%` : '—'}
+          helper={
+            typeof ma28_28?.wape === 'number'
+              ? `MA28 baseline: ${(ma28_28.wape * 100).toFixed(1)}%`
+              : 'Production 28d autoregressive rollout'
+          }
+          tone="warning"
+        />
+        <StatCard
+          label="28d Recursive MAE / Bias"
+          value={typeof rec28Metrics?.mae === 'number' ? rec28Metrics.mae.toFixed(3) : typeof oneStepMetrics?.mae === 'number' ? oneStepMetrics.mae.toFixed(3) : '—'}
+          helper={
+            typeof rec28Metrics?.bias === 'number'
+              ? `Bias: ${rec28Metrics.bias >= 0 ? '+' : ''}${rec28Metrics.bias.toFixed(3)} units/d`
+              : typeof oneStepMetrics?.bias === 'number'
+                ? `1-step bias: ${oneStepMetrics.bias >= 0 ? '+' : ''}${oneStepMetrics.bias.toFixed(3)}`
+                : 'Mean(pred − actual)'
+          }
         />
       </div>
 
@@ -465,10 +501,32 @@ export const ForecastingPage: React.FC = () => {
           )}
         </div>
 
-        {combinedTimeline.length === 0 ? (
-          <p className="py-12 text-center text-sm text-slate-500">
-            Select or generate a forecast to inspect historical observations and predicted demand.
-          </p>
+        {filteredForecasts.length === 0 || !selected || combinedTimeline.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-12 text-center">
+            <p className="text-sm font-medium text-slate-700">
+              {hasActiveFilter
+                ? 'No persisted forecasts match the selected filters.'
+                : 'Select or generate a forecast to inspect historical observations and predicted demand.'}
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              {hasActiveFilter
+                ? 'Persisted forecasts currently cover 60 ML_SERVICE and 8 disjoint STATISTICAL_BASELINE store series.'
+                : 'Click any forecast row below once persisted forecasts are loaded.'}
+            </p>
+            {hasActiveFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterProductId('');
+                  setFilterLocationId('');
+                  setFilterSource('');
+                }}
+                className="mt-3 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Reset Forecast Filters
+              </button>
+            )}
+          </div>
         ) : (
           <div className="h-80">
             <ResponsiveContainer width="100%" height="100%">
@@ -528,10 +586,11 @@ export const ForecastingPage: React.FC = () => {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
         <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-2">
           <h2 className="mb-1 text-sm font-semibold text-slate-900">
-            M5 Held-Out Test Evaluation (28 Days)
+            M5 Held-Out Test Evaluation (Recursive 28 Days)
           </h2>
           <p className="mb-3 text-xs text-slate-500">
-            Out-of-sample benchmark curve from the trained scikit-learn HGBR artifact
+            {modelInfo?.evaluation?.evaluation_protocol ||
+              'Out-of-sample autoregressive rollout across 300 M5 test series (Day 1 to Day 28)'}
           </p>
           {actualVsPred.length === 0 ? (
             <p className="py-12 text-center text-sm text-slate-500">
@@ -542,14 +601,110 @@ export const ForecastingPage: React.FC = () => {
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={actualVsPred}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                  <XAxis dataKey="date" tick={{ fontSize: 10 }} />
+                  <XAxis
+                    dataKey="day_offset"
+                    ticks={actualVsPred.length >= 28 ? [1, 7, 14, 21, 28] : undefined}
+                    tickFormatter={(v) => `Day ${v}`}
+                    tick={{ fontSize: 10 }}
+                  />
                   <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip />
+                  <Tooltip labelFormatter={(v) => `Day ${v}`} />
                   <Legend />
                   <Line type="monotone" dataKey="actual" name="Actual Sales" stroke="#0f172a" strokeWidth={2} dot={false} />
-                  <Line type="monotone" dataKey="predicted" name="Model Predicted" stroke="#4f46e5" strokeWidth={2} strokeDasharray="5 5" dot={false} />
+                  <Line type="monotone" dataKey="predicted" name="Recursive HGBR Predicted" stroke="#4f46e5" strokeWidth={2} strokeDasharray="5 5" dot={false} />
                 </LineChart>
               </ResponsiveContainer>
+            </div>
+          )}
+
+          {(oneStepMetrics || rec14Metrics || rec28Metrics) && (
+            <div className="mt-4 border-t border-slate-100 pt-3">
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-600">
+                Horizon vs Baseline Comparison (Lower WAPE/MAE is Better)
+              </h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="border-b border-slate-200 text-slate-500">
+                    <tr>
+                      <th className="py-1.5 pr-2">Protocol</th>
+                      <th className="py-1.5 px-2 text-right">HGBR</th>
+                      <th className="py-1.5 px-2 text-right">MA 28d</th>
+                      <th className="py-1.5 px-2 text-right">MA 7d</th>
+                      <th className="py-1.5 pl-2 text-right">SN 7d</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-slate-700">
+                    {oneStepMetrics && (
+                      <tr>
+                        <td className="py-1.5 pr-2 font-medium text-slate-800">1-Step Teacher-Forced</td>
+                        <td className="py-1.5 px-2 text-right font-semibold text-indigo-700">
+                          {(oneStepMetrics.wape * 100).toFixed(2)}%
+                        </td>
+                        <td className="py-1.5 px-2 text-right">
+                          {oneStepMa28 ? `${(oneStepMa28.wape * 100).toFixed(2)}%` : '—'}
+                        </td>
+                        <td className="py-1.5 px-2 text-right">
+                          {modelInfo?.metadata?.test_baselines?.baseline_ma7
+                            ? `${(modelInfo.metadata.test_baselines.baseline_ma7.wape * 100).toFixed(2)}%`
+                            : '—'}
+                        </td>
+                        <td className="py-1.5 pl-2 text-right">
+                          {modelInfo?.metadata?.test_baselines?.baseline_seasonal_naive7
+                            ? `${(modelInfo.metadata.test_baselines.baseline_seasonal_naive7.wape * 100).toFixed(2)}%`
+                            : '—'}
+                        </td>
+                      </tr>
+                    )}
+                    {rec14Metrics && (
+                      <tr>
+                        <td className="py-1.5 pr-2 font-medium text-slate-800">Recursive 14d</td>
+                        <td className="py-1.5 px-2 text-right font-semibold text-slate-900">
+                          {(rec14Metrics.wape * 100).toFixed(2)}%
+                        </td>
+                        <td className="py-1.5 px-2 text-right font-semibold text-emerald-700">
+                          {ma28_14 ? `${(ma28_14.wape * 100).toFixed(2)}%` : '—'}
+                        </td>
+                        <td className="py-1.5 px-2 text-right">
+                          {modelInfo?.evaluation?.horizon_14_day?.baseline_ma7
+                            ? `${(modelInfo.evaluation.horizon_14_day.baseline_ma7.wape * 100).toFixed(2)}%`
+                            : '—'}
+                        </td>
+                        <td className="py-1.5 pl-2 text-right">
+                          {modelInfo?.evaluation?.horizon_14_day?.baseline_seasonal_naive7
+                            ? `${(modelInfo.evaluation.horizon_14_day.baseline_seasonal_naive7.wape * 100).toFixed(2)}%`
+                            : '—'}
+                        </td>
+                      </tr>
+                    )}
+                    {rec28Metrics && (
+                      <tr>
+                        <td className="py-1.5 pr-2 font-medium text-slate-800">Recursive 28d</td>
+                        <td className="py-1.5 px-2 text-right font-semibold text-slate-900">
+                          {(rec28Metrics.wape * 100).toFixed(2)}%
+                        </td>
+                        <td className="py-1.5 px-2 text-right font-semibold text-emerald-700">
+                          {ma28_28 ? `${(ma28_28.wape * 100).toFixed(2)}%` : '—'}
+                        </td>
+                        <td className="py-1.5 px-2 text-right">
+                          {modelInfo?.evaluation?.horizon_28_day?.baseline_ma7
+                            ? `${(modelInfo.evaluation.horizon_28_day.baseline_ma7.wape * 100).toFixed(2)}%`
+                            : '—'}
+                        </td>
+                        <td className="py-1.5 pl-2 text-right">
+                          {modelInfo?.evaluation?.horizon_28_day?.baseline_seasonal_naive7
+                            ? `${(modelInfo.evaluation.horizon_28_day.baseline_seasonal_naive7.wape * 100).toFixed(2)}%`
+                            : '—'}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              {modelInfo?.evaluation?.compounding_error_analysis?.insight && (
+                <p className="mt-2 rounded-lg bg-slate-50 p-2.5 text-[11px] leading-relaxed text-slate-600">
+                  {modelInfo.evaluation.compounding_error_analysis.insight}
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -575,7 +730,14 @@ export const ForecastingPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredForecasts.map((f) => (
+                {filteredForecasts.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-8 text-center text-xs text-slate-500">
+                      No persisted forecasts match the active filter selection.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredForecasts.map((f) => (
                   <tr
                     key={f.id}
                     onClick={() => setSelected(f)}
@@ -594,7 +756,8 @@ export const ForecastingPage: React.FC = () => {
                     </td>
                     <td className="px-4 py-2.5 text-xs text-slate-500">{new Date(f.generatedAt).toLocaleString()}</td>
                   </tr>
-                ))}
+                  ))
+                )}
               </tbody>
             </table>
           </div>

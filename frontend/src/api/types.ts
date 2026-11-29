@@ -206,6 +206,13 @@ export interface Forecast {
   generatedAt: string;
 }
 
+export interface EvaluationMetricSet {
+  mae: number;
+  rmse: number;
+  wape: number;
+  bias: number;
+}
+
 export interface ModelInfo {
   status: string;
   model_version?: string;
@@ -216,15 +223,26 @@ export interface ModelInfo {
     target_variable: string;
     forecast_horizon_days: number;
     trained_at: string;
-    test_metrics: { mae: number; rmse: number; wape: number; bias: number };
-    test_baselines: Record<string, { mae: number; rmse: number; wape: number; bias: number }>;
+    test_metrics: EvaluationMetricSet;
+    test_baselines: Record<string, EvaluationMetricSet>;
     limitations?: string[];
   };
   evaluation?: {
-    overall_test_metrics: { mae: number; rmse: number; wape: number; bias: number };
-    by_category?: Record<string, { mae: number; rmse: number; wape: number; bias: number }>;
-    by_store?: Record<string, { mae: number; rmse: number; wape: number; bias: number }>;
-    daily_actual_vs_predicted?: Array<{ date: string; actual: number; predicted: number }>;
+    model_version?: string;
+    selected_model?: string;
+    evaluation_protocol?: string;
+    horizon_14_day?: Record<string, EvaluationMetricSet>;
+    horizon_28_day?: Record<string, EvaluationMetricSet>;
+    one_step_ahead_teacher_forced_reference?: EvaluationMetricSet;
+    compounding_error_analysis?: {
+      one_step_wape: number;
+      recursive_14d_wape: number;
+      recursive_28d_wape: number;
+      insight: string;
+    };
+    by_category?: Record<string, EvaluationMetricSet>;
+    by_store?: Record<string, EvaluationMetricSet>;
+    daily_actual_vs_predicted?: Array<{ day_offset: number; actual: number; predicted: number }>;
   };
 }
 

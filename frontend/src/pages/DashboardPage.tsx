@@ -144,7 +144,7 @@ export const DashboardPage: React.FC = () => {
           <StatCard
             label="Forecast Coverage"
             value={`${summary.forecastCoveragePct ?? 0}%`}
-            helper={`${summary.forecastedSeriesCount ?? summary.totalForecasts} SKU-locations · ${summary.totalForecasts} runs`}
+            helper={`${summary.forecastedSeriesCount ?? summary.totalForecasts} forecasted SKU-locations (partial rollout)`}
             icon={<TrendingUp className="h-5 w-5" />}
             tone="info"
           />

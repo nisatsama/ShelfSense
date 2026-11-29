@@ -1,5 +1,6 @@
 package com.nisatsama.shelfsense.product;
 
+import com.nisatsama.shelfsense.procurement.Supplier;
 import jakarta.persistence.*;
 
 import java.math.BigDecimal;
@@ -32,6 +33,10 @@ public class Product {
 
     @Column(nullable = false)
     private boolean active = true;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "preferred_supplier_id")
+    private Supplier preferredSupplier;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
@@ -96,6 +101,14 @@ public class Product {
 
     public void setActive(boolean active) {
         this.active = active;
+    }
+
+    public Supplier getPreferredSupplier() {
+        return preferredSupplier;
+    }
+
+    public void setPreferredSupplier(Supplier preferredSupplier) {
+        this.preferredSupplier = preferredSupplier;
     }
 
     public LocalDateTime getCreatedAt() {

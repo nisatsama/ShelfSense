@@ -6,7 +6,6 @@ import com.nisatsama.shelfsense.account.AccountRole;
 import com.nisatsama.shelfsense.auth.DemoProperties;
 import com.nisatsama.shelfsense.forecast.DemandForecast;
 import com.nisatsama.shelfsense.forecast.DemandForecastRepository;
-import com.nisatsama.shelfsense.forecast.dto.ForecastResponse;
 import com.nisatsama.shelfsense.inventory.AdjustmentReason;
 import com.nisatsama.shelfsense.inventory.Inventory;
 import com.nisatsama.shelfsense.inventory.InventoryAdjustment;
@@ -42,7 +41,6 @@ import com.nisatsama.shelfsense.transfer.TransferStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -50,23 +48,42 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
 /**
- * Idempotently provisions the dedicated recruiter demo account and realistic retail sample data.
- * Never overwrites existing accounts, administrator credentials, or real user reservations.
+ * Idempotently provisions the dedicated recruiter demo account and an interconnected enterprise retail dataset:
+ * 7 locations, 15 suppliers, 120 products across 6 categories, ~500 inventory records, ledger-consistent
+ * adjustments/sales/reservations/transfers/purchase orders/goods receipts, 210 days of historical demand,
+ * real FastAPI ML forecasts, and forecast-driven replenishment recommendations.
  */
 @Service
 public class DemoDataSeeder {
 
-    public static final String DEMO_FORECAST_SOURCE = "DEMO_SEED";
-    private static final String DEMO_FORECAST_MODEL_VERSION = "demo-sample-v1";
+    public static final String DEMO_FORECAST_SOURCE = DemoForecastProvisioningService.BASELINE_SOURCE;
     private static final String DEMO_ADJUSTMENT_KEY_PREFIX = "DEMO-ADJ-";
     private static final String DEMO_RECEIPT_KEY_PREFIX = "DEMO-DEMO-GRN-";
+
+    private static final EnumSet<PurchaseOrderStatus> OPEN_PO_STATUSES = EnumSet.of(
+            PurchaseOrderStatus.APPROVED,
+            PurchaseOrderStatus.ORDERED,
+            PurchaseOrderStatus.PARTIALLY_RECEIVED
+    );
+    private static final EnumSet<TransferStatus> IN_TRANSIT_TRANSFER_STATUSES = EnumSet.of(
+            TransferStatus.DISPATCHED,
+            TransferStatus.IN_TRANSIT,
+            TransferStatus.PARTIALLY_RECEIVED
+    );
+    private static final EnumSet<TransferStatus> APPROVED_TRANSFER_STATUSES = EnumSet.of(
+            TransferStatus.APPROVED
+    );
 
     private final DemoProperties demoProperties;
     private final AccountRepository accountRepository;
@@ -83,7 +100,8 @@ public class DemoDataSeeder {
     private final GoodsReceiptRepository goodsReceiptRepository;
     private final DemandForecastRepository forecastRepository;
     private final ReplenishmentRecommendationRepository replenishmentRepository;
-    private final ObjectMapper objectMapper;
+    private final DemoHistoricalDemandSeeder historicalDemandSeeder;
+    private final DemoForecastProvisioningService forecastProvisioningService;
     private final Clock clock;
 
     public DemoDataSeeder(
@@ -102,7 +120,8 @@ public class DemoDataSeeder {
             GoodsReceiptRepository goodsReceiptRepository,
             DemandForecastRepository forecastRepository,
             ReplenishmentRecommendationRepository replenishmentRepository,
-            ObjectMapper objectMapper,
+            DemoHistoricalDemandSeeder historicalDemandSeeder,
+            DemoForecastProvisioningService forecastProvisioningService,
             Clock clock
     ) {
         this.demoProperties = demoProperties;
@@ -120,7 +139,8 @@ public class DemoDataSeeder {
         this.goodsReceiptRepository = goodsReceiptRepository;
         this.forecastRepository = forecastRepository;
         this.replenishmentRepository = replenishmentRepository;
-        this.objectMapper = objectMapper;
+        this.historicalDemandSeeder = historicalDemandSeeder;
+        this.forecastProvisioningService = forecastProvisioningService;
         this.clock = clock;
     }
 
@@ -128,17 +148,20 @@ public class DemoDataSeeder {
     public Account seedDemoData() {
         Account demoAccount = ensureDemoAccount();
 
-        Map<String, Product> products = seedProducts();
+        Map<String, Supplier> suppliers = seedSuppliers();
+        Map<String, Product> products = seedProducts(suppliers);
         Map<String, Location> locations = seedLocations();
 
         Set<Long> demoOwnedInventoryIds = seedInventory(products, locations);
         seedAdjustments(products, locations, demoAccount, demoOwnedInventoryIds);
         seedReservations(products, locations, demoAccount, demoOwnedInventoryIds);
         seedTransfers(products, locations, demoAccount, demoOwnedInventoryIds);
-        Map<String, Supplier> suppliers = seedSuppliers();
         Map<String, PurchaseOrder> purchaseOrders = seedPurchaseOrders(products, locations, suppliers, demoAccount, demoOwnedInventoryIds);
-        Map<String, DemandForecast> forecasts = seedForecasts(products, locations);
-        seedReplenishments(products, locations, purchaseOrders, forecasts);
+
+        historicalDemandSeeder.seedHistoricalDemand(products, locations);
+        forecastProvisioningService.provisionDemoForecasts("STARTUP_SEED");
+
+        seedReplenishments(products, locations, suppliers, purchaseOrders, demoOwnedInventoryIds);
 
         return demoAccount;
     }
@@ -155,128 +178,230 @@ public class DemoDataSeeder {
         });
     }
 
-    private Map<String, Product> seedProducts() {
-        return Map.of(
-                "FOODS_3_090", ensureProduct("FOODS_3_090", "Organic Rolled Oats 1kg", "FOODS", "4.50"),
-                "FOODS_2_144", ensureProduct("FOODS_2_144", "Artisan Sourdough Loaf", "FOODS", "5.25"),
-                "FOODS_1_218", ensureProduct("FOODS_1_218", "Extra Virgin Olive Oil 750ml", "FOODS", "14.90"),
-                "BEV_1_042", ensureProduct("BEV_1_042", "Cold Brew Coffee Concentrate 1L", "BEVERAGES", "8.75"),
-                "BEV_2_115", ensureProduct("BEV_2_115", "Sparkling Mineral Water 12-Pack", "BEVERAGES", "7.40"),
-                "HOUSE_1_301", ensureProduct("HOUSE_1_301", "Plant-Based Laundry Detergent 2L", "HOUSEHOLD", "12.50"),
-                "HOUSE_2_088", ensureProduct("HOUSE_2_088", "Bamboo Paper Towels 6-Roll", "HOUSEHOLD", "9.80"),
-                "CARE_1_055", ensureProduct("CARE_1_055", "Botanical Hand Soap 500ml", "PERSONAL_CARE", "6.20")
-        );
+    private Map<String, Supplier> seedSuppliers() {
+        Map<String, Supplier> existing = new HashMap<>();
+        for (Supplier s : supplierRepository.findAll()) {
+            existing.put(s.getCode(), s);
+        }
+        Map<String, Supplier> map = new LinkedHashMap<>();
+        for (DemoCatalogData.SupplierSpec spec : DemoCatalogData.suppliers()) {
+            Supplier supplier = existing.get(spec.code());
+            if (supplier == null) {
+                Supplier s = new Supplier();
+                s.setCode(spec.code());
+                s.setName(spec.name());
+                s.setContactEmail(spec.email());
+                s.setPhone(spec.phone());
+                s.setAddress(spec.address());
+                s.setLeadTimeDays(spec.leadTimeDays());
+                s.setActive(true);
+                supplier = supplierRepository.saveAndFlush(s);
+            }
+            map.put(spec.code(), supplier);
+        }
+        return map;
     }
 
-    private Product ensureProduct(String sku, String name, String category, String unitPrice) {
-        return productRepository.findBySku(sku).orElseGet(() -> {
-            Product product = new Product();
-            product.setSku(sku);
-            product.setName(name);
-            product.setCategory(category);
-            product.setUnitPrice(new BigDecimal(unitPrice));
-            product.setActive(true);
-            return productRepository.saveAndFlush(product);
-        });
+    private Map<String, Product> seedProducts(Map<String, Supplier> suppliers) {
+        Map<String, Product> existing = new HashMap<>();
+        for (Product p : productRepository.findAll()) {
+            existing.put(p.getSku(), p);
+        }
+        Map<String, Product> map = new LinkedHashMap<>();
+        for (DemoCatalogData.ProductSpec spec : DemoCatalogData.products()) {
+            Product product = existing.get(spec.sku());
+            if (product == null) {
+                Product p = new Product();
+                p.setSku(spec.sku());
+                p.setName(spec.name());
+                p.setCategory(spec.category());
+                p.setUnitPrice(new BigDecimal(spec.unitPrice()));
+                p.setActive(true);
+                p.setPreferredSupplier(suppliers.get(spec.supplierCode()));
+                product = productRepository.saveAndFlush(p);
+            }
+            map.put(spec.sku(), product);
+        }
+        return map;
     }
 
     private Map<String, Location> seedLocations() {
-        return Map.of(
-                "WH_WEST_01", ensureLocation("WH_WEST_01", "West Coast Regional Warehouse", LocationType.WAREHOUSE, "1400 Harbor Logistics Way, Oakland, CA"),
-                "DC_CA_01", ensureLocation("DC_CA_01", "Northern California Distribution Center", LocationType.DISTRIBUTION_CENTER, "820 Central Valley Pkwy, Tracy, CA"),
-                "CA_1", ensureLocation("CA_1", "San Francisco Flagship Store", LocationType.STORE, "450 Market St, San Francisco, CA"),
-                "CA_2", ensureLocation("CA_2", "Palo Alto Retail Store", LocationType.STORE, "210 University Ave, Palo Alto, CA")
-        );
-    }
-
-    private Location ensureLocation(String code, String name, LocationType type, String address) {
-        return locationRepository.findByCode(code).orElseGet(() -> {
-            Location location = new Location();
-            location.setCode(code);
-            location.setName(name);
-            location.setType(type);
-            location.setAddress(address);
-            return locationRepository.saveAndFlush(location);
-        });
+        Map<String, Location> existing = new HashMap<>();
+        for (Location l : locationRepository.findAll()) {
+            existing.put(l.getCode(), l);
+        }
+        Map<String, Location> map = new LinkedHashMap<>();
+        for (DemoCatalogData.LocationSpec spec : DemoCatalogData.locations()) {
+            Location location = existing.get(spec.code());
+            if (location == null) {
+                Location l = new Location();
+                l.setCode(spec.code());
+                l.setName(spec.name());
+                l.setType(spec.type());
+                l.setAddress(spec.address());
+                location = locationRepository.saveAndFlush(l);
+            }
+            map.put(spec.code(), location);
+        }
+        return map;
     }
 
     private Set<Long> seedInventory(Map<String, Product> products, Map<String, Location> locations) {
+        Map<String, Inventory> existingByPair = new HashMap<>();
+        for (Inventory inv : inventoryRepository.findAllByOrderByIdAsc()) {
+            existingByPair.put(inv.getProduct().getId() + ":" + inv.getLocation().getId(), inv);
+        }
+
+        Set<Long> demoAdjustmentInventoryIds = new HashSet<>();
+        for (InventoryAdjustment adj : adjustmentRepository.findAll()) {
+            if (adj.getIdempotencyKey() != null && adj.getIdempotencyKey().startsWith(DEMO_ADJUSTMENT_KEY_PREFIX)) {
+                demoAdjustmentInventoryIds.add(adj.getInventory().getId());
+            }
+        }
+        Set<String> demoReceiptPairs = new HashSet<>();
+        for (GoodsReceipt gr : goodsReceiptRepository.findAll()) {
+            if (gr.getIdempotencyKey() != null && gr.getIdempotencyKey().startsWith(DEMO_RECEIPT_KEY_PREFIX)) {
+                Long locId = gr.getPurchaseOrder().getDestinationLocation().getId();
+                for (GoodsReceiptItem item : gr.getItems()) {
+                    demoReceiptPairs.add(locId + ":" + item.getProduct().getId());
+                }
+            }
+        }
+
         Set<Long> demoOwnedInventoryIds = new HashSet<>();
 
-        // Warehouse bulk stock
-        ensureInventory(products.get("FOODS_3_090"), locations.get("WH_WEST_01"), 260, demoOwnedInventoryIds);
-        ensureInventory(products.get("FOODS_1_218"), locations.get("WH_WEST_01"), 180, demoOwnedInventoryIds);
-        ensureInventory(products.get("BEV_1_042"), locations.get("WH_WEST_01"), 220, demoOwnedInventoryIds);
-        ensureInventory(products.get("HOUSE_1_301"), locations.get("WH_WEST_01"), 150, demoOwnedInventoryIds);
-        ensureInventory(products.get("HOUSE_2_088"), locations.get("WH_WEST_01"), 190, demoOwnedInventoryIds);
+        // Core baseline records preserved for test compatibility and predictable KPIs
+        ensureInventory(products.get("FOODS_3_090"), locations.get("WH_WEST_01"), 260, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+        ensureInventory(products.get("FOODS_1_218"), locations.get("WH_WEST_01"), 180, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+        ensureInventory(products.get("BEV_1_042"), locations.get("WH_WEST_01"), 220, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+        ensureInventory(products.get("HOUSE_1_301"), locations.get("WH_WEST_01"), 150, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+        ensureInventory(products.get("HOUSE_2_088"), locations.get("WH_WEST_01"), 190, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
 
-        // Distribution center buffer stock
-        ensureInventory(products.get("FOODS_3_090"), locations.get("DC_CA_01"), 95, demoOwnedInventoryIds);
-        ensureInventory(products.get("BEV_1_042"), locations.get("DC_CA_01"), 84, demoOwnedInventoryIds);
-        ensureInventory(products.get("CARE_1_055"), locations.get("DC_CA_01"), 110, demoOwnedInventoryIds);
+        ensureInventory(products.get("FOODS_3_090"), locations.get("DC_CA_01"), 95, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+        ensureInventory(products.get("BEV_1_042"), locations.get("DC_CA_01"), 84, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+        ensureInventory(products.get("CARE_1_055"), locations.get("DC_CA_01"), 110, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
 
-        // Store stock (mix of healthy, low <= 20, and critical <= 5)
-        ensureInventory(products.get("FOODS_3_090"), locations.get("CA_1"), 16, demoOwnedInventoryIds);
-        ensureInventory(products.get("FOODS_2_144"), locations.get("CA_1"), 4, demoOwnedInventoryIds);
-        ensureInventory(products.get("FOODS_1_218"), locations.get("CA_1"), 38, demoOwnedInventoryIds);
-        ensureInventory(products.get("BEV_1_042"), locations.get("CA_1"), 14, demoOwnedInventoryIds);
-        ensureInventory(products.get("HOUSE_1_301"), locations.get("CA_1"), 42, demoOwnedInventoryIds);
+        ensureInventory(products.get("FOODS_3_090"), locations.get("CA_1"), 16, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+        ensureInventory(products.get("FOODS_2_144"), locations.get("CA_1"), 4, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+        ensureInventory(products.get("FOODS_1_218"), locations.get("CA_1"), 38, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+        ensureInventory(products.get("BEV_1_042"), locations.get("CA_1"), 14, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+        ensureInventory(products.get("HOUSE_1_301"), locations.get("CA_1"), 42, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
 
-        ensureInventory(products.get("FOODS_3_090"), locations.get("CA_2"), 3, demoOwnedInventoryIds);
-        ensureInventory(products.get("BEV_1_042"), locations.get("CA_2"), 19, demoOwnedInventoryIds);
-        ensureInventory(products.get("BEV_2_115"), locations.get("CA_2"), 54, demoOwnedInventoryIds);
-        ensureInventory(products.get("CARE_1_055"), locations.get("CA_2"), 9, demoOwnedInventoryIds);
+        ensureInventory(products.get("FOODS_3_090"), locations.get("CA_2"), 3, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+        ensureInventory(products.get("BEV_1_042"), locations.get("CA_2"), 19, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+        ensureInventory(products.get("BEV_2_115"), locations.get("CA_2"), 54, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+        ensureInventory(products.get("CARE_1_055"), locations.get("CA_2"), 9, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+
+        // Expand deterministically across all 7 locations & 120 SKUs (~515 inventory records total)
+        List<DemoCatalogData.ProductSpec> specs = DemoCatalogData.products();
+        Location whWest = locations.get("WH_WEST_01");
+        Location whCentral = locations.get("WH_CENTRAL_01");
+        Location dcCa = locations.get("DC_CA_01");
+        Location ca1 = locations.get("CA_1");
+        Location ca2 = locations.get("CA_2");
+        Location ca3 = locations.get("CA_3");
+        Location tx1 = locations.get("TX_1");
+
+        for (int idx = 0; idx < specs.size(); idx++) {
+            DemoCatalogData.ProductSpec spec = specs.get(idx);
+            Product p = products.get(spec.sku());
+
+            int whWestQty = 140 + ((idx * 17) % 210);
+            ensureInventory(p, whWest, whWestQty, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+
+            if (idx % 3 != 2) {
+                int whCentQty = 110 + ((idx * 13) % 160);
+                ensureInventory(p, whCentral, whCentQty, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+            }
+
+            if (idx % 4 != 3) {
+                int dcQty = (idx % 19 == 0) ? 14 : 65 + ((idx * 11) % 115);
+                ensureInventory(p, dcCa, dcQty, 0, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+            }
+
+            if (idx % 5 != 4) {
+                int qty = storeStockLevel(idx, 1);
+                int recentSales = qty >= 10 ? 6 + (idx % 7) : 0;
+                ensureInventory(p, ca1, qty, recentSales, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+            }
+
+            if (idx % 2 == 0) {
+                int qty = storeStockLevel(idx, 2);
+                int recentSales = qty >= 10 ? 5 + (idx % 6) : 0;
+                ensureInventory(p, ca2, qty, recentSales, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+            }
+
+            if (idx % 2 == 1 || idx < 8) {
+                int qty = storeStockLevel(idx, 3);
+                int recentSales = qty >= 10 ? 4 + (idx % 8) : 0;
+                ensureInventory(p, ca3, qty, recentSales, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+            }
+
+            if (idx % 5 < 2) {
+                int qty = storeStockLevel(idx, 4);
+                int recentSales = qty >= 10 ? 4 + (idx % 5) : 0;
+                ensureInventory(p, tx1, qty, recentSales, existingByPair, demoAdjustmentInventoryIds, demoReceiptPairs, demoOwnedInventoryIds);
+            }
+        }
 
         return demoOwnedInventoryIds;
+    }
+
+    private static int storeStockLevel(int idx, int storeOffset) {
+        int slot = (idx * 7 + storeOffset * 3) % 23;
+        if (slot == 0) return 0;                // Out-of-stock (~4%)
+        if (slot <= 2) return 2 + (idx % 3);    // Critical 2..4 (~9%)
+        if (slot <= 6) return 8 + (idx % 11);   // Low stock 8..18 (~17%)
+        return 26 + ((idx * 9 + storeOffset * 5) % 62); // Healthy 26..87 (~70%)
     }
 
     private Inventory ensureInventory(
             Product product,
             Location location,
-            int initialOnHand,
+            int targetOnHand,
+            int recentSaleUnits,
+            Map<String, Inventory> existingByPair,
+            Set<Long> demoAdjustmentInventoryIds,
+            Set<String> demoReceiptPairs,
             Set<Long> demoOwnedInventoryIds
     ) {
-        return inventoryRepository.findByProductIdAndLocationId(product.getId(), location.getId())
-                .map(existing -> {
-                    if (isProvenDemoFixtureInventory(existing)) {
-                        demoOwnedInventoryIds.add(existing.getId());
-                    }
-                    return existing;
-                })
-                .orElseGet(() -> {
-                    Inventory inv = new Inventory();
-                    inv.setProduct(product);
-                    inv.setLocation(location);
-                    inv.setOnHand(initialOnHand);
-                    inv.setReserved(0);
-                    Inventory saved = inventoryRepository.saveAndFlush(inv);
-                    transactionRepository.append(InventoryTransaction.create(
-                            saved, InventoryTransactionType.INITIAL_STOCK, initialOnHand, 0, null
-                    ));
-                    demoOwnedInventoryIds.add(saved.getId());
-                    return saved;
-                });
-    }
-
-    /**
-     * An existing inventory row is treated as belonging to the demo fixture only if
-     * a deterministic demo seed adjustment or demo goods receipt already references it.
-     * Pre-existing operational inventory is never mutated.
-     */
-    private boolean isProvenDemoFixtureInventory(Inventory inventory) {
-        boolean hasDemoAdjustment = adjustmentRepository.findByInventoryIdOrderByCreatedAtDescIdDesc(inventory.getId())
-                .stream()
-                .anyMatch(adj -> adj.getIdempotencyKey() != null
-                        && adj.getIdempotencyKey().startsWith(DEMO_ADJUSTMENT_KEY_PREFIX));
-        if (hasDemoAdjustment) {
-            return true;
+        String key = product.getId() + ":" + location.getId();
+        Inventory existing = existingByPair.get(key);
+        if (existing != null) {
+            if (demoAdjustmentInventoryIds.contains(existing.getId())
+                    || demoReceiptPairs.contains(location.getId() + ":" + product.getId())) {
+                demoOwnedInventoryIds.add(existing.getId());
+            }
+            return existing;
         }
-        return goodsReceiptRepository.findAll().stream()
-                .filter(gr -> gr.getIdempotencyKey() != null
-                        && gr.getIdempotencyKey().startsWith(DEMO_RECEIPT_KEY_PREFIX))
-                .anyMatch(gr -> gr.getPurchaseOrder().getDestinationLocation().getId().equals(inventory.getLocation().getId())
-                        && gr.getItems().stream().anyMatch(item ->
-                                item.getProduct().getId().equals(inventory.getProduct().getId())));
+
+        int initialStock = targetOnHand + Math.max(0, recentSaleUnits);
+        Inventory inv = new Inventory();
+        inv.setProduct(product);
+        inv.setLocation(location);
+        inv.setOnHand(initialStock);
+        inv.setReserved(0);
+        Inventory saved = inventoryRepository.saveAndFlush(inv);
+        transactionRepository.append(InventoryTransaction.create(
+                saved, InventoryTransactionType.INITIAL_STOCK, initialStock, 0, null
+        ));
+        if (recentSaleUnits > 0) {
+            int firstDaySale = Math.max(1, recentSaleUnits / 2);
+            int secondDaySale = recentSaleUnits - firstDaySale;
+            transactionRepository.append(InventoryTransaction.create(
+                    saved, InventoryTransactionType.SALE, -firstDaySale, 0, null
+            ));
+            if (secondDaySale > 0) {
+                transactionRepository.append(InventoryTransaction.create(
+                        saved, InventoryTransactionType.SALE, -secondDaySale, 0, null
+                ));
+            }
+            saved.setOnHand(targetOnHand);
+            saved = inventoryRepository.saveAndFlush(saved);
+        }
+        existingByPair.put(key, saved);
+        demoOwnedInventoryIds.add(saved.getId());
+        return saved;
     }
 
     private void seedAdjustments(
@@ -285,26 +410,14 @@ public class DemoDataSeeder {
             Account demoAccount,
             Set<Long> demoOwnedInventoryIds
     ) {
-        ensureAdjustment(
-                "DEMO-ADJ-001",
-                products.get("FOODS_3_090"),
-                locations.get("WH_WEST_01"),
-                12,
-                AdjustmentReason.CYCLE_COUNT,
-                "Scheduled Q4 pallet reconciliation (+12 units)",
-                demoAccount,
-                demoOwnedInventoryIds
-        );
-        ensureAdjustment(
-                "DEMO-ADJ-002",
-                products.get("HOUSE_1_301"),
-                locations.get("WH_WEST_01"),
-                -4,
-                AdjustmentReason.DAMAGE,
-                "Damaged outer cases removed during warehouse inspection",
-                demoAccount,
-                demoOwnedInventoryIds
-        );
+        ensureAdjustment("DEMO-ADJ-001", products.get("FOODS_3_090"), locations.get("WH_WEST_01"), 12, AdjustmentReason.CYCLE_COUNT, "Scheduled Q4 pallet reconciliation (+12 units)", demoAccount, demoOwnedInventoryIds);
+        ensureAdjustment("DEMO-ADJ-002", products.get("HOUSE_1_301"), locations.get("WH_WEST_01"), -4, AdjustmentReason.DAMAGE, "Damaged outer cases removed during warehouse inspection", demoAccount, demoOwnedInventoryIds);
+        ensureAdjustment("DEMO-ADJ-003", products.get("BEV_1_042"), locations.get("WH_WEST_01"), 8, AdjustmentReason.RESTOCK_CORRECTION, "Inbound dock miscount reconciliation (+8 cases)", demoAccount, demoOwnedInventoryIds);
+        ensureAdjustment("DEMO-ADJ-004", products.get("FOODS_1_218"), locations.get("DC_CA_01"), -2, AdjustmentReason.DAMAGE, "Broken glass seal removed at cross-dock", demoAccount, demoOwnedInventoryIds);
+        ensureAdjustment("DEMO-ADJ-005", products.get("ELEC_1_001"), locations.get("WH_WEST_01"), 5, AdjustmentReason.CYCLE_COUNT, "Electronics cage cycle audit (+5 units)", demoAccount, demoOwnedInventoryIds);
+        ensureAdjustment("DEMO-ADJ-006", products.get("STAT_1_001"), locations.get("WH_CENTRAL_01"), -3, AdjustmentReason.SHRINKAGE, "Missing carton unit count correction", demoAccount, demoOwnedInventoryIds);
+        ensureAdjustment("DEMO-ADJ-007", products.get("CARE_1_055"), locations.get("DC_CA_01"), 6, AdjustmentReason.RETURN_RESTOCK, "Verified unopened store return restocked", demoAccount, demoOwnedInventoryIds);
+        ensureAdjustment("DEMO-ADJ-008", products.get("GROC_1_005"), locations.get("WH_CENTRAL_01"), 10, AdjustmentReason.CYCLE_COUNT, "Pantry bin count adjustment", demoAccount, demoOwnedInventoryIds);
     }
 
     private void ensureAdjustment(
@@ -317,7 +430,7 @@ public class DemoDataSeeder {
             Account actor,
             Set<Long> demoOwnedInventoryIds
     ) {
-        if (adjustmentRepository.findByIdempotencyKey(idempotencyKey).isPresent()) {
+        if (product == null || location == null || adjustmentRepository.findByIdempotencyKey(idempotencyKey).isPresent()) {
             return;
         }
         Inventory inv = inventoryRepository.findByProductIdAndLocationId(product.getId(), location.getId()).orElse(null);
@@ -360,17 +473,39 @@ public class DemoDataSeeder {
         }
         LocalDateTime now = LocalDateTime.now(clock);
 
-        // Two ACTIVE reservations (long-lived in demo seed so they stay visible for exploration)
+        // Preserve original 5 reservations
         createDemoReservation(products.get("FOODS_3_090"), locations.get("CA_1"), 4, ReservationStatus.ACTIVE, now.minusMinutes(2), now.plusDays(7), demoAccount, demoOwnedInventoryIds);
         createDemoReservation(products.get("BEV_1_042"), locations.get("CA_2"), 3, ReservationStatus.ACTIVE, now.minusMinutes(1), now.plusDays(7), demoAccount, demoOwnedInventoryIds);
-
-        // Terminal reservation examples
         createDemoReservation(products.get("FOODS_1_218"), locations.get("CA_1"), 5, ReservationStatus.CONFIRMED, now.minusHours(4), now.minusHours(3).minusMinutes(50), demoAccount, demoOwnedInventoryIds);
         createDemoReservation(products.get("HOUSE_1_301"), locations.get("CA_1"), 2, ReservationStatus.RELEASED, now.minusHours(6), now.minusHours(5).minusMinutes(50), demoAccount, demoOwnedInventoryIds);
         createDemoReservation(products.get("BEV_2_115"), locations.get("CA_2"), 2, ReservationStatus.EXPIRED, now.minusDays(1), now.minusDays(1).plusMinutes(10), demoAccount, demoOwnedInventoryIds);
+
+        // Expand up to 48 realistic reservations across stores
+        List<DemoCatalogData.ProductSpec> specs = DemoCatalogData.products();
+        List<Location> stores = List.of(locations.get("CA_1"), locations.get("CA_2"), locations.get("CA_3"), locations.get("TX_1"));
+        int created = 5;
+        for (int i = 8; i < specs.size() && created < 48; i++) {
+            Product p = products.get(specs.get(i).sku());
+            for (int s = 0; s < stores.size() && created < 48; s++) {
+                Location store = stores.get((i + s) % stores.size());
+                ReservationStatus st = switch (created % 4) {
+                    case 0 -> ReservationStatus.ACTIVE;
+                    case 1 -> ReservationStatus.CONFIRMED;
+                    case 2 -> ReservationStatus.RELEASED;
+                    default -> ReservationStatus.EXPIRED;
+                };
+                int qty = 2 + (created % 4);
+                LocalDateTime createdAt = now.minusHours(created * 2L);
+                LocalDateTime expiresAt = st == ReservationStatus.ACTIVE ? now.plusDays(5 + (created % 4)) : createdAt.plusMinutes(20);
+                if (createDemoReservation(p, store, qty, st, createdAt, expiresAt, demoAccount, demoOwnedInventoryIds)) {
+                    created++;
+                    break;
+                }
+            }
+        }
     }
 
-    private void createDemoReservation(
+    private boolean createDemoReservation(
             Product product,
             Location location,
             int quantity,
@@ -380,9 +515,12 @@ public class DemoDataSeeder {
             Account owner,
             Set<Long> demoOwnedInventoryIds
     ) {
+        if (product == null || location == null) {
+            return false;
+        }
         Inventory inv = inventoryRepository.findByProductIdAndLocationId(product.getId(), location.getId()).orElse(null);
         if (inv == null || !demoOwnedInventoryIds.contains(inv.getId()) || inv.getAvailable() < quantity) {
-            return;
+            return false;
         }
         Reservation r = new Reservation();
         r.setProduct(product);
@@ -420,6 +558,7 @@ public class DemoDataSeeder {
                 ));
             }
         }
+        return true;
     }
 
     private void seedTransfers(
@@ -430,133 +569,150 @@ public class DemoDataSeeder {
     ) {
         LocalDateTime now = LocalDateTime.now(clock);
 
-        if (!transferRepository.existsByTransferNumber("DEMO-TRF-1001")) {
-            Product oats = products.get("FOODS_3_090");
-            Location wh = locations.get("WH_WEST_01");
-            Location dc = locations.get("DC_CA_01");
+        // Preserve original 4 transfers for test compatibility
+        seedDispatchedOrReceivedTransfer("DEMO-TRF-1001", products.get("FOODS_3_090"), locations.get("WH_WEST_01"), locations.get("DC_CA_01"),
+                30, 29, 1, TransferStatus.RECEIVED, "Regional replenishment batch; 1 carton dented in transit", now.minusDays(2), now.minusDays(1), actor, demoOwnedInventoryIds);
+        seedDispatchedOrReceivedTransfer("DEMO-TRF-1002", products.get("BEV_1_042"), locations.get("DC_CA_01"), locations.get("CA_1"),
+                18, 0, 0, TransferStatus.IN_TRANSIT, "Flagship store cold-brew restock in transit", now.minusHours(5), null, actor, demoOwnedInventoryIds);
+        seedPlannedTransfer("DEMO-TRF-1003", products.get("HOUSE_2_088"), locations.get("WH_WEST_01"), locations.get("CA_2"),
+                15, TransferStatus.APPROVED, "Approved for morning truck dispatch", actor);
+        seedPlannedTransfer("DEMO-TRF-1004", products.get("CARE_1_055"), locations.get("DC_CA_01"), locations.get("CA_1"),
+                12, TransferStatus.CREATED, "Requested for weekend promotion", actor);
 
-            Inventory srcInv = inventoryRepository.findByProductIdAndLocationId(oats.getId(), wh.getId()).orElse(null);
-            Inventory dstInv = inventoryRepository.findByProductIdAndLocationId(oats.getId(), dc.getId()).orElse(null);
-            int dispatchQty = 30;
-            int receivedQty = 29;
-            int damagedQty = 1;
+        // Expand 20 more transfers (total 24 transfers) across network
+        List<DemoCatalogData.ProductSpec> specs = DemoCatalogData.products();
+        Location whWest = locations.get("WH_WEST_01");
+        Location whCentral = locations.get("WH_CENTRAL_01");
+        Location dcCa = locations.get("DC_CA_01");
+        List<Location> stores = List.of(locations.get("CA_1"), locations.get("CA_2"), locations.get("CA_3"), locations.get("TX_1"));
 
-            if (srcInv != null && dstInv != null
-                    && demoOwnedInventoryIds.contains(srcInv.getId())
-                    && demoOwnedInventoryIds.contains(dstInv.getId())
-                    && srcInv.getOnHand() >= dispatchQty
-                    && srcInv.getAvailable() >= dispatchQty) {
-                InventoryTransfer t = new InventoryTransfer();
-                t.setTransferNumber("DEMO-TRF-1001");
-                t.setProduct(oats);
-                t.setSourceLocation(wh);
-                t.setDestinationLocation(dc);
-                t.setRequestedQuantity(dispatchQty);
-                t.setDispatchedQuantity(dispatchQty);
-                t.setReceivedQuantity(receivedQty);
-                t.setDamagedQuantity(damagedQty);
-                t.setStatus(TransferStatus.RECEIVED);
-                t.setNotes("Regional replenishment batch; 1 carton dented in transit");
-                t.setCreatedByAccountId(actor.getId());
-                t.setApprovedByAccountId(actor.getId());
-                t.setDispatchedAt(now.minusDays(2));
-                t.setReceivedAt(now.minusDays(1));
-                InventoryTransfer saved = transferRepository.saveAndFlush(t);
-
-                srcInv.setOnHand(srcInv.getOnHand() - dispatchQty);
-                inventoryRepository.saveAndFlush(srcInv);
-                transactionRepository.append(InventoryTransaction.createWithReference(
-                        srcInv, InventoryTransactionType.TRANSFER_OUT, -dispatchQty, 0, saved.getId()
-                ));
-
-                dstInv.setOnHand(dstInv.getOnHand() + receivedQty);
-                inventoryRepository.saveAndFlush(dstInv);
-                transactionRepository.append(InventoryTransaction.createWithReference(
-                        dstInv, InventoryTransactionType.TRANSFER_IN, receivedQty, 0, saved.getId()
-                ));
+        for (int num = 1005; num <= 1024; num++) {
+            String trfNum = "DEMO-TRF-" + num;
+            if (transferRepository.existsByTransferNumber(trfNum)) {
+                continue;
+            }
+            int idx = (num * 5) % specs.size();
+            Product prod = products.get(specs.get(idx).sku());
+            Location dst = (num % 4 == 0) ? dcCa : stores.get(num % stores.size());
+            Location src = (dst.equals(dcCa) || dst.getCode().startsWith("TX")) ? whCentral : whWest;
+            if (inventoryRepository.findByProductIdAndLocationId(prod.getId(), src.getId()).isEmpty()) {
+                src = whWest;
+            }
+            if (inventoryRepository.findByProductIdAndLocationId(prod.getId(), dst.getId()).isEmpty()) {
+                dst = dcCa;
+            }
+            if (src.equals(dst)) {
+                continue;
+            }
+            int qty = 10 + (num % 18);
+            int stage = num % 5;
+            if (stage == 0) {
+                seedDispatchedOrReceivedTransfer(trfNum, prod, src, dst, qty, qty, 0, TransferStatus.RECEIVED,
+                        "Scheduled inter-facility stock rebalance", now.minusDays(4), now.minusDays(2), actor, demoOwnedInventoryIds);
+            } else if (stage == 1) {
+                int rcv = Math.max(4, qty / 2);
+                seedDispatchedOrReceivedTransfer(trfNum, prod, src, dst, qty, rcv, 0, TransferStatus.PARTIALLY_RECEIVED,
+                        "First pallet checked in; trailing split arriving tomorrow", now.minusDays(1), now.minusHours(6), actor, demoOwnedInventoryIds);
+            } else if (stage == 2) {
+                seedDispatchedOrReceivedTransfer(trfNum, prod, src, dst, qty, 0, 0, TransferStatus.IN_TRANSIT,
+                        "Carrier en route to retail store dock", now.minusHours(8), null, actor, demoOwnedInventoryIds);
+            } else if (stage == 3) {
+                seedPlannedTransfer(trfNum, prod, src, dst, qty, TransferStatus.APPROVED,
+                        "Approved warehouse allocation awaiting pick", actor);
+            } else {
+                seedPlannedTransfer(trfNum, prod, src, dst, qty, TransferStatus.CREATED,
+                        "Forecast-triggered inter-store replenishment request", actor);
             }
         }
+    }
 
-        if (!transferRepository.existsByTransferNumber("DEMO-TRF-1002")) {
-            Product coffee = products.get("BEV_1_042");
-            Location dc = locations.get("DC_CA_01");
-            Location ca1 = locations.get("CA_1");
-
-            Inventory srcInv = inventoryRepository.findByProductIdAndLocationId(coffee.getId(), dc.getId()).orElse(null);
-            int dispatchQty = 18;
-
-            if (srcInv != null
-                    && demoOwnedInventoryIds.contains(srcInv.getId())
-                    && srcInv.getOnHand() >= dispatchQty
-                    && srcInv.getAvailable() >= dispatchQty) {
-                InventoryTransfer t = new InventoryTransfer();
-                t.setTransferNumber("DEMO-TRF-1002");
-                t.setProduct(coffee);
-                t.setSourceLocation(dc);
-                t.setDestinationLocation(ca1);
-                t.setRequestedQuantity(dispatchQty);
-                t.setDispatchedQuantity(dispatchQty);
-                t.setStatus(TransferStatus.IN_TRANSIT);
-                t.setNotes("Flagship store cold-brew restock in transit");
-                t.setCreatedByAccountId(actor.getId());
-                t.setApprovedByAccountId(actor.getId());
-                t.setDispatchedAt(now.minusHours(5));
-                InventoryTransfer saved = transferRepository.saveAndFlush(t);
-
-                srcInv.setOnHand(srcInv.getOnHand() - dispatchQty);
-                inventoryRepository.saveAndFlush(srcInv);
-                transactionRepository.append(InventoryTransaction.createWithReference(
-                        srcInv, InventoryTransactionType.TRANSFER_OUT, -dispatchQty, 0, saved.getId()
-                ));
-            }
+    private void seedDispatchedOrReceivedTransfer(
+            String transferNumber,
+            Product product,
+            Location src,
+            Location dst,
+            int dispatchQty,
+            int receivedQty,
+            int damagedQty,
+            TransferStatus status,
+            String notes,
+            LocalDateTime dispatchedAt,
+            LocalDateTime receivedAt,
+            Account actor,
+            Set<Long> demoOwnedInventoryIds
+    ) {
+        if (product == null || src == null || dst == null || transferRepository.existsByTransferNumber(transferNumber)) {
+            return;
+        }
+        Inventory srcInv = inventoryRepository.findByProductIdAndLocationId(product.getId(), src.getId()).orElse(null);
+        Inventory dstInv = inventoryRepository.findByProductIdAndLocationId(product.getId(), dst.getId()).orElse(null);
+        boolean needsDst = receivedQty > 0;
+        if (srcInv == null || !demoOwnedInventoryIds.contains(srcInv.getId())
+                || srcInv.getOnHand() < dispatchQty || srcInv.getAvailable() < dispatchQty) {
+            return;
+        }
+        if (needsDst && (dstInv == null || !demoOwnedInventoryIds.contains(dstInv.getId()))) {
+            return;
         }
 
-        if (!transferRepository.existsByTransferNumber("DEMO-TRF-1003")) {
-            InventoryTransfer t = new InventoryTransfer();
-            t.setTransferNumber("DEMO-TRF-1003");
-            t.setProduct(products.get("HOUSE_2_088"));
-            t.setSourceLocation(locations.get("WH_WEST_01"));
-            t.setDestinationLocation(locations.get("CA_2"));
-            t.setRequestedQuantity(15);
-            t.setStatus(TransferStatus.APPROVED);
-            t.setNotes("Approved for morning truck dispatch");
-            t.setCreatedByAccountId(actor.getId());
+        InventoryTransfer t = new InventoryTransfer();
+        t.setTransferNumber(transferNumber);
+        t.setProduct(product);
+        t.setSourceLocation(src);
+        t.setDestinationLocation(dst);
+        t.setRequestedQuantity(dispatchQty);
+        t.setDispatchedQuantity(dispatchQty);
+        t.setReceivedQuantity(receivedQty);
+        t.setDamagedQuantity(damagedQty);
+        t.setStatus(status);
+        t.setNotes(notes);
+        t.setCreatedByAccountId(actor.getId());
+        t.setApprovedByAccountId(actor.getId());
+        t.setDispatchedAt(dispatchedAt);
+        t.setReceivedAt(receivedAt);
+        InventoryTransfer saved = transferRepository.saveAndFlush(t);
+
+        srcInv.setOnHand(srcInv.getOnHand() - dispatchQty);
+        inventoryRepository.saveAndFlush(srcInv);
+        transactionRepository.append(InventoryTransaction.createWithReference(
+                srcInv, InventoryTransactionType.TRANSFER_OUT, -dispatchQty, 0, saved.getId()
+        ));
+
+        if (receivedQty > 0 && dstInv != null) {
+            dstInv.setOnHand(dstInv.getOnHand() + receivedQty);
+            inventoryRepository.saveAndFlush(dstInv);
+            transactionRepository.append(InventoryTransaction.createWithReference(
+                    dstInv, InventoryTransactionType.TRANSFER_IN, receivedQty, 0, saved.getId()
+            ));
+        }
+    }
+
+    private void seedPlannedTransfer(
+            String transferNumber,
+            Product product,
+            Location src,
+            Location dst,
+            int requestedQty,
+            TransferStatus status,
+            String notes,
+            Account actor
+    ) {
+        if (product == null || src == null || dst == null || transferRepository.existsByTransferNumber(transferNumber)) {
+            return;
+        }
+        InventoryTransfer t = new InventoryTransfer();
+        t.setTransferNumber(transferNumber);
+        t.setProduct(product);
+        t.setSourceLocation(src);
+        t.setDestinationLocation(dst);
+        t.setRequestedQuantity(requestedQty);
+        t.setStatus(status);
+        t.setNotes(notes);
+        t.setCreatedByAccountId(actor.getId());
+        if (status == TransferStatus.APPROVED) {
             t.setApprovedByAccountId(actor.getId());
-            transferRepository.saveAndFlush(t);
         }
-
-        if (!transferRepository.existsByTransferNumber("DEMO-TRF-1004")) {
-            InventoryTransfer t = new InventoryTransfer();
-            t.setTransferNumber("DEMO-TRF-1004");
-            t.setProduct(products.get("CARE_1_055"));
-            t.setSourceLocation(locations.get("DC_CA_01"));
-            t.setDestinationLocation(locations.get("CA_1"));
-            t.setRequestedQuantity(12);
-            t.setStatus(TransferStatus.CREATED);
-            t.setNotes("Requested for weekend promotion");
-            t.setCreatedByAccountId(actor.getId());
-            transferRepository.saveAndFlush(t);
-        }
-    }
-
-    private Map<String, Supplier> seedSuppliers() {
-        return Map.of(
-                "SUP-PACIFIC", ensureSupplier("SUP-PACIFIC", "Pacific Natural Foods Co.", "orders@pacificnatural.example.com", 5),
-                "SUP-COASTAL", ensureSupplier("SUP-COASTAL", "Coastal Beverage Distributors", "supply@coastalbev.example.com", 7),
-                "SUP-GREENHOME", ensureSupplier("SUP-GREENHOME", "GreenHome Supply Group", "procurement@greenhome.example.com", 10)
-        );
-    }
-
-    private Supplier ensureSupplier(String code, String name, String email, int leadTimeDays) {
-        return supplierRepository.findByCode(code).orElseGet(() -> {
-            Supplier supplier = new Supplier();
-            supplier.setCode(code);
-            supplier.setName(name);
-            supplier.setContactEmail(email);
-            supplier.setLeadTimeDays(leadTimeDays);
-            supplier.setActive(true);
-            return supplierRepository.saveAndFlush(supplier);
-        });
+        transferRepository.saveAndFlush(t);
     }
 
     private Map<String, PurchaseOrder> seedPurchaseOrders(
@@ -568,38 +724,39 @@ public class DemoDataSeeder {
     ) {
         LocalDate today = LocalDate.now(clock);
         LocalDateTime now = LocalDateTime.now(clock);
+        Map<String, PurchaseOrder> poMap = new LinkedHashMap<>();
 
+        // Original 4 POs preserved cleanly
         PurchaseOrder po2001 = purchaseOrderRepository.findByPoNumber("DEMO-PO-2001").orElseGet(() -> {
             Product coffee = products.get("BEV_1_042");
             Location dc = locations.get("DC_CA_01");
             Inventory dstInv = inventoryRepository.findByProductIdAndLocationId(coffee.getId(), dc.getId()).orElse(null);
 
             if (dstInv == null || !demoOwnedInventoryIds.contains(dstInv.getId())) {
-                return purchaseOrderRepository.saveAndFlush(buildPo(
+                return purchaseOrderRepository.saveAndFlush(buildSingleItemPo(
                         "DEMO-PO-2001", suppliers.get("SUP-COASTAL"), dc,
                         PurchaseOrderStatus.ORDERED, today.plusDays(3),
                         "Quarterly cold-brew replenishment", actor,
                         coffee, 40, 0, new BigDecimal("5.40")
                 ));
             }
-
-            PurchaseOrder po = buildPo(
+            PurchaseOrder po = buildSingleItemPo(
                     "DEMO-PO-2001", suppliers.get("SUP-COASTAL"), dc,
                     PurchaseOrderStatus.RECEIVED, today.minusDays(1),
                     "Quarterly cold-brew replenishment", actor,
                     coffee, 40, 40, new BigDecimal("5.40")
             );
             PurchaseOrder savedPo = purchaseOrderRepository.saveAndFlush(po);
-
             dstInv.setOnHand(dstInv.getOnHand() + 40);
             inventoryRepository.saveAndFlush(dstInv);
             transactionRepository.append(InventoryTransaction.createWithReference(
                     dstInv, InventoryTransactionType.PURCHASE_RECEIVED, 40, 0, savedPo.getId()
             ));
-
-            saveGoodsReceipt("DEMO-GRN-2001", savedPo, savedPo.getItems().getFirst(), 40, "Full dock delivery verified", now.minusDays(1), actor);
+            saveGoodsReceipt("DEMO-GRN-2001", savedPo, List.of(new ReceiptLine(savedPo.getItems().getFirst(), 40)),
+                    "Full dock delivery verified", now.minusDays(1), actor);
             return savedPo;
         });
+        poMap.put("DEMO-PO-2001", po2001);
 
         PurchaseOrder po2002 = purchaseOrderRepository.findByPoNumber("DEMO-PO-2002").orElseGet(() -> {
             Product oats = products.get("FOODS_3_090");
@@ -607,57 +764,172 @@ public class DemoDataSeeder {
             Inventory dstInv = inventoryRepository.findByProductIdAndLocationId(oats.getId(), dc.getId()).orElse(null);
 
             if (dstInv == null || !demoOwnedInventoryIds.contains(dstInv.getId())) {
-                return purchaseOrderRepository.saveAndFlush(buildPo(
+                return purchaseOrderRepository.saveAndFlush(buildSingleItemPo(
                         "DEMO-PO-2002", suppliers.get("SUP-PACIFIC"), dc,
                         PurchaseOrderStatus.ORDERED, today.plusDays(2),
                         "Split shipment scheduled", actor,
                         oats, 60, 0, new BigDecimal("2.85")
                 ));
             }
-
-            PurchaseOrder po = buildPo(
+            PurchaseOrder po = buildSingleItemPo(
                     "DEMO-PO-2002", suppliers.get("SUP-PACIFIC"), dc,
                     PurchaseOrderStatus.PARTIALLY_RECEIVED, today.plusDays(2),
                     "Split shipment: 35 received, 25 backordered", actor,
                     oats, 60, 35, new BigDecimal("2.85")
             );
             PurchaseOrder savedPo = purchaseOrderRepository.saveAndFlush(po);
-
             dstInv.setOnHand(dstInv.getOnHand() + 35);
             inventoryRepository.saveAndFlush(dstInv);
             transactionRepository.append(InventoryTransaction.createWithReference(
                     dstInv, InventoryTransactionType.PURCHASE_RECEIVED, 35, 0, savedPo.getId()
             ));
-
-            saveGoodsReceipt("DEMO-GRN-2002", savedPo, savedPo.getItems().getFirst(), 35, "Partial pallet receipt", now.minusHours(10), actor);
+            saveGoodsReceipt("DEMO-GRN-2002", savedPo, List.of(new ReceiptLine(savedPo.getItems().getFirst(), 35)),
+                    "Partial pallet receipt", now.minusHours(10), actor);
             return savedPo;
         });
+        poMap.put("DEMO-PO-2002", po2002);
 
-        PurchaseOrder po2003 = purchaseOrderRepository.findByPoNumber("DEMO-PO-2003").orElseGet(() ->
-                purchaseOrderRepository.saveAndFlush(buildPo(
+        poMap.put("DEMO-PO-2003", purchaseOrderRepository.findByPoNumber("DEMO-PO-2003").orElseGet(() ->
+                purchaseOrderRepository.saveAndFlush(buildSingleItemPo(
                         "DEMO-PO-2003", suppliers.get("SUP-PACIFIC"), locations.get("CA_1"),
                         PurchaseOrderStatus.ORDERED, today.plusDays(4),
                         "Direct store delivery for artisan bakery & oats", actor,
                         products.get("FOODS_2_144"), 30, 0, new BigDecimal("3.10")
-                )));
+                ))));
 
-        PurchaseOrder po2004 = purchaseOrderRepository.findByPoNumber("DEMO-PO-2004").orElseGet(() ->
-                purchaseOrderRepository.saveAndFlush(buildPo(
+        poMap.put("DEMO-PO-2004", purchaseOrderRepository.findByPoNumber("DEMO-PO-2004").orElseGet(() ->
+                purchaseOrderRepository.saveAndFlush(buildSingleItemPo(
                         "DEMO-PO-2004", suppliers.get("SUP-GREENHOME"), locations.get("WH_WEST_01"),
                         PurchaseOrderStatus.DRAFT, today.plusDays(10),
                         "Awaiting buyer approval for Q4 household restock", actor,
                         products.get("HOUSE_1_301"), 80, 0, new BigDecimal("7.25")
-                )));
+                ))));
 
-        return Map.of(
-                "DEMO-PO-2001", po2001,
-                "DEMO-PO-2002", po2002,
-                "DEMO-PO-2003", po2003,
-                "DEMO-PO-2004", po2004
+        // Expand 26 multi-line purchase orders (DEMO-PO-2005..2030) -> 30 POs total, ~75 PO items, 18 GRNs
+        List<DemoCatalogData.SupplierSpec> supplierSpecs = DemoCatalogData.suppliers();
+        List<DemoCatalogData.ProductSpec> productSpecs = DemoCatalogData.products();
+        List<Location> destinations = List.of(
+                locations.get("WH_WEST_01"),
+                locations.get("DC_CA_01"),
+                locations.get("CA_1"),
+                locations.get("CA_2"),
+                locations.get("CA_3"),
+                locations.get("TX_1")
         );
+
+        int receiptSeq = 2003;
+        for (int num = 2005; num <= 2030; num++) {
+            String poNumber = "DEMO-PO-" + num;
+            final int poIdx = num;
+            Optional<PurchaseOrder> existing = purchaseOrderRepository.findByPoNumber(poNumber);
+            if (existing.isPresent()) {
+                poMap.put(poNumber, existing.get());
+                continue;
+            }
+
+            DemoCatalogData.SupplierSpec supSpec = supplierSpecs.get(poIdx % supplierSpecs.size());
+            Supplier supplier = suppliers.get(supSpec.code());
+            Location destination = destinations.get(poIdx % destinations.size());
+
+            List<DemoCatalogData.ProductSpec> supProducts = productSpecs.stream()
+                    .filter(ps -> ps.supplierCode().equals(supSpec.code()))
+                    .toList();
+            if (supProducts.isEmpty()) {
+                supProducts = productSpecs.subList(0, 3);
+            }
+
+            int lineCount = Math.min(supProducts.size(), 2 + (poIdx % 2)); // 2 or 3 line items
+            int statusBucket = poIdx % 5;
+            PurchaseOrderStatus targetStatus = switch (statusBucket) {
+                case 0 -> PurchaseOrderStatus.RECEIVED;
+                case 1 -> PurchaseOrderStatus.PARTIALLY_RECEIVED;
+                case 2 -> PurchaseOrderStatus.ORDERED;
+                case 3 -> PurchaseOrderStatus.APPROVED;
+                default -> PurchaseOrderStatus.DRAFT;
+            };
+
+            List<Product> chosenProducts = new ArrayList<>();
+            List<Inventory> chosenInventories = new ArrayList<>();
+            boolean allOwned = true;
+            for (int k = 0; k < lineCount; k++) {
+                Product lineProduct = products.get(supProducts.get((k + poIdx) % supProducts.size()).sku());
+                if (chosenProducts.contains(lineProduct)) continue;
+                Inventory inv = inventoryRepository.findByProductIdAndLocationId(lineProduct.getId(), destination.getId()).orElse(null);
+                if (inv == null || !demoOwnedInventoryIds.contains(inv.getId())) {
+                    allOwned = false;
+                }
+                chosenProducts.add(lineProduct);
+                chosenInventories.add(inv);
+            }
+
+            if ((targetStatus == PurchaseOrderStatus.RECEIVED || targetStatus == PurchaseOrderStatus.PARTIALLY_RECEIVED) && !allOwned) {
+                targetStatus = PurchaseOrderStatus.ORDERED;
+            }
+
+            PurchaseOrder po = new PurchaseOrder();
+            po.setPoNumber(poNumber);
+            po.setSupplier(supplier);
+            po.setDestinationLocation(destination);
+            po.setStatus(targetStatus);
+            po.setExpectedDeliveryDate(targetStatus == PurchaseOrderStatus.RECEIVED
+                    ? today.minusDays(1 + (poIdx % 6))
+                    : today.plusDays(supplier.getLeadTimeDays()));
+            po.setNotes("Supplier replenishment batch for " + destination.getCode());
+            po.setCreatedByAccountId(actor.getId());
+            if (targetStatus != PurchaseOrderStatus.DRAFT) {
+                po.setApprovedByAccountId(actor.getId());
+            }
+
+            BigDecimal total = BigDecimal.ZERO;
+            List<Integer> receivedQtys = new ArrayList<>();
+            for (int k = 0; k < chosenProducts.size(); k++) {
+                Product lp = chosenProducts.get(k);
+                int orderedQty = 20 + ((poIdx * 7 + k * 5) % 45);
+                int recQty = switch (targetStatus) {
+                    case RECEIVED -> orderedQty;
+                    case PARTIALLY_RECEIVED -> Math.max(8, orderedQty / 2);
+                    default -> 0;
+                };
+                BigDecimal unitCost = lp.getUnitPrice().multiply(new BigDecimal("0.62")).setScale(2, RoundingMode.HALF_UP);
+                PurchaseOrderItem item = new PurchaseOrderItem();
+                item.setProduct(lp);
+                item.setOrderedQuantity(orderedQty);
+                item.setReceivedQuantity(recQty);
+                item.setUnitCost(unitCost);
+                po.addItem(item);
+                total = total.add(unitCost.multiply(BigDecimal.valueOf(orderedQty)));
+                receivedQtys.add(recQty);
+            }
+            po.setTotalAmount(total);
+            PurchaseOrder savedPo = purchaseOrderRepository.saveAndFlush(po);
+
+            if (targetStatus == PurchaseOrderStatus.RECEIVED || targetStatus == PurchaseOrderStatus.PARTIALLY_RECEIVED) {
+                List<ReceiptLine> receiptLines = new ArrayList<>();
+                for (int k = 0; k < savedPo.getItems().size(); k++) {
+                    int rcv = receivedQtys.get(k);
+                    if (rcv > 0) {
+                        Inventory dstInv = chosenInventories.get(k);
+                        dstInv.setOnHand(dstInv.getOnHand() + rcv);
+                        inventoryRepository.saveAndFlush(dstInv);
+                        transactionRepository.append(InventoryTransaction.createWithReference(
+                                dstInv, InventoryTransactionType.PURCHASE_RECEIVED, rcv, 0, savedPo.getId()
+                        ));
+                        receiptLines.add(new ReceiptLine(savedPo.getItems().get(k), rcv));
+                    }
+                }
+                if (!receiptLines.isEmpty()) {
+                    saveGoodsReceipt("DEMO-GRN-" + (receiptSeq++), savedPo, receiptLines,
+                            targetStatus == PurchaseOrderStatus.RECEIVED ? "Full PO dock receipt" : "Partial shipment checked in",
+                            now.minusDays(1 + (poIdx % 4)), actor);
+                }
+            }
+            poMap.put(poNumber, savedPo);
+        }
+
+        return poMap;
     }
 
-    private PurchaseOrder buildPo(
+    private PurchaseOrder buildSingleItemPo(
             String poNumber,
             Supplier supplier,
             Location destination,
@@ -694,8 +966,7 @@ public class DemoDataSeeder {
     private void saveGoodsReceipt(
             String receiptNumber,
             PurchaseOrder po,
-            PurchaseOrderItem poItem,
-            int receivedQty,
+            List<ReceiptLine> lines,
             String notes,
             LocalDateTime receivedAt,
             Account actor
@@ -708,131 +979,203 @@ public class DemoDataSeeder {
         receipt.setReceivedAt(receivedAt);
         receipt.setReceivedByAccountId(actor.getId());
 
-        GoodsReceiptItem gri = new GoodsReceiptItem();
-        gri.setPurchaseOrderItem(poItem);
-        gri.setProduct(poItem.getProduct());
-        gri.setReceivedQuantity(receivedQty);
-        receipt.addItem(gri);
+        for (ReceiptLine line : lines) {
+            GoodsReceiptItem gri = new GoodsReceiptItem();
+            gri.setPurchaseOrderItem(line.poItem());
+            gri.setProduct(line.poItem().getProduct());
+            gri.setReceivedQuantity(line.receivedQty());
+            receipt.addItem(gri);
+        }
         goodsReceiptRepository.saveAndFlush(receipt);
-    }
-
-    private Map<String, DemandForecast> seedForecasts(
-            Map<String, Product> products,
-            Map<String, Location> locations
-    ) {
-        return Map.of(
-                "FOODS_3_090@CA_1", ensureForecast(products.get("FOODS_3_090"), locations.get("CA_1"), 4.20),
-                "FOODS_2_144@CA_1", ensureForecast(products.get("FOODS_2_144"), locations.get("CA_1"), 3.60),
-                "BEV_1_042@CA_1", ensureForecast(products.get("BEV_1_042"), locations.get("CA_1"), 3.10),
-                "FOODS_3_090@CA_2", ensureForecast(products.get("FOODS_3_090"), locations.get("CA_2"), 2.90),
-                "BEV_1_042@CA_2", ensureForecast(products.get("BEV_1_042"), locations.get("CA_2"), 2.65),
-                "CARE_1_055@CA_2", ensureForecast(products.get("CARE_1_055"), locations.get("CA_2"), 1.85)
-        );
-    }
-
-    private DemandForecast ensureForecast(Product product, Location location, double baseDailyDemand) {
-        if (forecastRepository.existsByProductIdAndLocationIdAndSource(product.getId(), location.getId(), DEMO_FORECAST_SOURCE)) {
-            return forecastRepository.findTopByProductIdAndLocationIdOrderByGeneratedAtDescIdDesc(product.getId(), location.getId())
-                    .orElseThrow();
-        }
-        int horizonDays = 14;
-        LocalDate startDate = LocalDate.now(clock).plusDays(1);
-        List<ForecastResponse.DailyPrediction> breakdown = new ArrayList<>(horizonDays);
-        double total = 0.0;
-        for (int day = 0; day < horizonDays; day++) {
-            double seasonalFactor = 1.0 + ((day % 7 == 5 || day % 7 == 6) ? 0.14 : -0.04);
-            double predicted = BigDecimal.valueOf(baseDailyDemand * seasonalFactor)
-                    .setScale(2, RoundingMode.HALF_UP)
-                    .doubleValue();
-            total += predicted;
-            breakdown.add(new ForecastResponse.DailyPrediction(day + 1, startDate.plusDays(day).toString(), predicted));
-        }
-
-        DemandForecast df = new DemandForecast();
-        df.setProduct(product);
-        df.setLocation(location);
-        df.setHorizonDays(horizonDays);
-        df.setPredictedDailyDemand(BigDecimal.valueOf(total / horizonDays).setScale(4, RoundingMode.HALF_UP));
-        df.setPredictedTotalDemand(BigDecimal.valueOf(total).setScale(4, RoundingMode.HALF_UP));
-        df.setModelVersion(DEMO_FORECAST_MODEL_VERSION);
-        df.setSource(DEMO_FORECAST_SOURCE);
-        df.setGeneratedAt(LocalDateTime.now(clock));
-        try {
-            df.setDailyBreakdownJson(objectMapper.writeValueAsString(breakdown));
-        } catch (Exception ignored) {
-            df.setDailyBreakdownJson("[]");
-        }
-        return forecastRepository.saveAndFlush(df);
     }
 
     private void seedReplenishments(
             Map<String, Product> products,
             Map<String, Location> locations,
+            Map<String, Supplier> suppliers,
             Map<String, PurchaseOrder> purchaseOrders,
-            Map<String, DemandForecast> forecasts
+            Set<Long> demoOwnedInventoryIds
     ) {
-        ensureReplenishment(
-                products.get("FOODS_3_090"), locations.get("CA_2"),
-                ReplenishmentPriority.CRITICAL, ReplenishmentStatus.PENDING,
-                0, forecasts.get("FOODS_3_090@CA_2").getId(), null,
-                "Seeded demo alert: store on-hand critically low (3 units vs ROP 24)"
-        );
-        ensureReplenishment(
-                products.get("FOODS_3_090"), locations.get("CA_1"),
-                ReplenishmentPriority.HIGH, ReplenishmentStatus.PENDING,
-                0, forecasts.get("FOODS_3_090@CA_1").getId(), null,
-                "Seeded demo alert: high forecast demand at flagship store"
-        );
-        ensureReplenishment(
-                products.get("CARE_1_055"), locations.get("CA_2"),
-                ReplenishmentPriority.MEDIUM, ReplenishmentStatus.PENDING,
-                0, forecasts.get("CARE_1_055@CA_2").getId(), null,
-                "Seeded demo alert: reorder point reached"
-        );
-        ensureReplenishment(
-                products.get("FOODS_2_144"), locations.get("CA_1"),
-                ReplenishmentPriority.CRITICAL, ReplenishmentStatus.ORDERED,
-                30, forecasts.get("FOODS_2_144@CA_1").getId(), purchaseOrders.get("DEMO-PO-2003").getId(),
-                "Linked to DEMO-PO-2003 (30 units ordered)"
-        );
-        ensureReplenishment(
-                products.get("BEV_1_042"), locations.get("CA_1"),
-                ReplenishmentPriority.LOW, ReplenishmentStatus.DISMISSED,
-                18, forecasts.get("BEV_1_042@CA_1").getId(), null,
-                "Dismissed: covered by in-transit transfer DEMO-TRF-1002"
-        );
-    }
-
-    private void ensureReplenishment(
-            Product product,
-            Location location,
-            ReplenishmentPriority priority,
-            ReplenishmentStatus status,
-            int incomingStock,
-            Long forecastId,
-            Long purchaseOrderId,
-            String notes
-    ) {
-        if (replenishmentRepository.existsByProductIdAndLocationIdAndStatus(product.getId(), location.getId(), status)) {
+        Set<String> existingStatusKeys = new HashSet<>();
+        int totalCreatedOrPresent = 0;
+        for (ReplenishmentRecommendation rec : replenishmentRepository.findAll()) {
+            existingStatusKeys.add(rec.getProduct().getId() + ":" + rec.getLocation().getId() + ":" + rec.getStatus());
+            totalCreatedOrPresent++;
+        }
+        if (totalCreatedOrPresent >= 36) {
             return;
         }
-        Inventory inv = inventoryRepository.findByProductIdAndLocationId(product.getId(), location.getId()).orElseThrow();
-        DemandForecast forecast = forecastRepository.findById(forecastId).orElseThrow();
-        BigDecimal avgDemand = forecast.getPredictedDailyDemand();
-        int leadTimeDays = 5;
+
+        Map<String, Inventory> invByPair = new HashMap<>();
+        for (Inventory inv : inventoryRepository.findAllByOrderByIdAsc()) {
+            invByPair.put(inv.getProduct().getId() + ":" + inv.getLocation().getId(), inv);
+        }
+        Map<String, DemandForecast> latestForecastByPair = new HashMap<>();
+        for (DemandForecast df : forecastRepository.findAllByOrderByGeneratedAtDescIdDesc()) {
+            latestForecastByPair.putIfAbsent(df.getProduct().getId() + ":" + df.getLocation().getId(), df);
+        }
+
+        // Core 5 demo replenishment entries (idempotent across statuses)
+        if (seedSingleReplenishment(products.get("FOODS_3_090"), locations.get("CA_2"), ReplenishmentStatus.PENDING,
+                null, suppliers, existingStatusKeys, invByPair, latestForecastByPair, "Demo alert: store on-hand critically low")) {
+            totalCreatedOrPresent++;
+        }
+        if (seedSingleReplenishment(products.get("FOODS_3_090"), locations.get("CA_1"), ReplenishmentStatus.PENDING,
+                null, suppliers, existingStatusKeys, invByPair, latestForecastByPair, "Demo alert: high forecast demand at flagship store")) {
+            totalCreatedOrPresent++;
+        }
+        if (seedSingleReplenishment(products.get("CARE_1_055"), locations.get("CA_2"), ReplenishmentStatus.PENDING,
+                null, suppliers, existingStatusKeys, invByPair, latestForecastByPair, "Demo alert: reorder point reached")) {
+            totalCreatedOrPresent++;
+        }
+
+        PurchaseOrder po2003 = purchaseOrders.get("DEMO-PO-2003");
+        if (seedSingleReplenishment(products.get("FOODS_2_144"), locations.get("CA_1"), ReplenishmentStatus.ORDERED,
+                po2003 != null ? po2003.getId() : null, suppliers, existingStatusKeys, invByPair, latestForecastByPair,
+                po2003 != null ? "Linked to " + po2003.getPoNumber() + " (30 units ordered)" : "Linked store restock")) {
+            totalCreatedOrPresent++;
+        }
+
+        if (seedSingleReplenishment(products.get("BEV_1_042"), locations.get("CA_1"), ReplenishmentStatus.DISMISSED,
+                null, suppliers, existingStatusKeys, invByPair, latestForecastByPair,
+                "Dismissed: covered by in-transit transfer DEMO-TRF-1002")) {
+            totalCreatedOrPresent++;
+        }
+
+        if (totalCreatedOrPresent >= 36) {
+            return;
+        }
+
+        // Index open POs that reference specific (productId, locationId) so ORDERED statuses link to real POs
+        Map<String, PurchaseOrder> openPoByPair = new HashMap<>();
+        for (PurchaseOrder po : purchaseOrderRepository.findAllByOrderByCreatedAtDescIdDesc()) {
+            if (po.getStatus() == PurchaseOrderStatus.ORDERED || po.getStatus() == PurchaseOrderStatus.PARTIALLY_RECEIVED) {
+                for (PurchaseOrderItem item : po.getItems()) {
+                    openPoByPair.putIfAbsent(item.getProduct().getId() + ":" + po.getDestinationLocation().getId(), po);
+                }
+            }
+        }
+
+        // Add forecast-backed replenishment recommendations up to ~42 total across low/critical/out-of-stock store & DC rows
+        List<Inventory> candidates = invByPair.values().stream()
+                .filter(inv -> demoOwnedInventoryIds.contains(inv.getId()))
+                .filter(inv -> inv.getLocation().getType() != LocationType.WAREHOUSE || inv.getAvailable() <= 30)
+                .filter(inv -> inv.getAvailable() <= 24)
+                .sorted(java.util.Comparator.comparing(Inventory::getId))
+                .toList();
+
+        int handledIndex = 0;
+        for (Inventory inv : candidates) {
+            if (totalCreatedOrPresent >= 42) {
+                break;
+            }
+            Long pid = inv.getProduct().getId();
+            Long lid = inv.getLocation().getId();
+            String prefix = pid + ":" + lid + ":";
+            if (existingStatusKeys.contains(prefix + ReplenishmentStatus.PENDING)
+                    || existingStatusKeys.contains(prefix + ReplenishmentStatus.ORDERED)
+                    || existingStatusKeys.contains(prefix + ReplenishmentStatus.APPROVED)
+                    || existingStatusKeys.contains(prefix + ReplenishmentStatus.DISMISSED)) {
+                continue;
+            }
+
+            PurchaseOrder linkedPo = openPoByPair.get(pid + ":" + lid);
+            ReplenishmentStatus targetStatus;
+            Long linkedPoId = null;
+            String note;
+            if (linkedPo != null) {
+                targetStatus = ReplenishmentStatus.ORDERED;
+                linkedPoId = linkedPo.getId();
+                note = "Linked to active " + linkedPo.getPoNumber() + " (" + linkedPo.getSupplier().getName() + ")";
+            } else if (handledIndex % 7 == 5 && inv.getAvailable() > 8) {
+                targetStatus = ReplenishmentStatus.APPROVED;
+                note = "Approved by supply planner; queued for supplier PO release";
+            } else if (handledIndex % 9 == 7 && inv.getAvailable() > 12) {
+                targetStatus = ReplenishmentStatus.DISMISSED;
+                note = "Deferred following local promotion adjustment";
+            } else {
+                targetStatus = ReplenishmentStatus.PENDING;
+                note = "Forecast-driven reorder alert: effective stock below reorder threshold";
+            }
+
+            if (seedSingleReplenishment(inv.getProduct(), inv.getLocation(), targetStatus, linkedPoId, suppliers,
+                    existingStatusKeys, invByPair, latestForecastByPair, note)) {
+                totalCreatedOrPresent++;
+                handledIndex++;
+            }
+        }
+    }
+
+    private boolean seedSingleReplenishment(
+            Product product,
+            Location location,
+            ReplenishmentStatus status,
+            Long purchaseOrderId,
+            Map<String, Supplier> suppliers,
+            Set<String> existingStatusKeys,
+            Map<String, Inventory> invByPair,
+            Map<String, DemandForecast> latestForecastByPair,
+            String notes
+    ) {
+        if (product == null || location == null) {
+            return false;
+        }
+        String statusKey = product.getId() + ":" + location.getId() + ":" + status;
+        if (existingStatusKeys.contains(statusKey)) {
+            return false;
+        }
+        Inventory inv = invByPair.get(product.getId() + ":" + location.getId());
+        if (inv == null) {
+            return false;
+        }
+
+        DemandForecast forecast = latestForecastByPair.get(product.getId() + ":" + location.getId());
+        Optional<DemandForecast> forecastOpt = Optional.ofNullable(forecast);
+        BigDecimal avgDemand = forecastOpt
+                .map(DemandForecast::getPredictedDailyDemand)
+                .filter(d -> d.compareTo(BigDecimal.ZERO) > 0)
+                .orElse(new BigDecimal("2.6000"));
+
+        Supplier supplier = product.getPreferredSupplier();
+        if (supplier == null && !suppliers.isEmpty()) {
+            supplier = suppliers.values().iterator().next();
+        }
+        int leadTimeDays = supplier != null ? supplier.getLeadTimeDays() : 5;
+
+        int incomingPo = purchaseOrderRepository.sumIncomingQuantity(product.getId(), location.getId(), OPEN_PO_STATUSES);
+        int incomingInTransit = transferRepository.sumIncomingInTransit(product.getId(), location.getId(), IN_TRANSIT_TRANSFER_STATUSES);
+        int incomingApproved = transferRepository.sumPendingRequested(product.getId(), location.getId(), APPROVED_TRANSFER_STATUSES);
+        int incomingTransfers = incomingInTransit + incomingApproved;
+        int incomingStock = incomingPo + incomingTransfers;
+
         int safetyStock = Math.max(2, (int) Math.ceil(avgDemand.doubleValue() * Math.sqrt(leadTimeDays) * 0.5));
         int reorderPoint = (int) Math.ceil(avgDemand.doubleValue() * leadTimeDays) + safetyStock;
         int targetStock = (int) Math.ceil(avgDemand.doubleValue() * (leadTimeDays + 14)) + safetyStock;
-        int recommendedQty = Math.max(10, targetStock - (inv.getAvailable() + incomingStock));
+        int available = inv.getAvailable();
+        int recommendedQty = Math.max(8, targetStock - (available + incomingStock));
+
+        ReplenishmentPriority priority;
+        if (available <= 0 || available <= safetyStock) {
+            priority = ReplenishmentPriority.CRITICAL;
+        } else if (available <= Math.max(1, reorderPoint / 2)) {
+            priority = ReplenishmentPriority.HIGH;
+        } else if (available <= reorderPoint) {
+            priority = ReplenishmentPriority.MEDIUM;
+        } else {
+            priority = ReplenishmentPriority.LOW;
+        }
 
         ReplenishmentRecommendation rec = new ReplenishmentRecommendation();
         rec.setProduct(product);
         rec.setLocation(location);
         rec.setCurrentOnHand(inv.getOnHand());
         rec.setReservedStock(inv.getReserved());
-        rec.setAvailableStock(inv.getAvailable());
+        rec.setAvailableStock(available);
         rec.setIncomingStock(incomingStock);
-        rec.setAvgDailyDemand(avgDemand);
+        rec.setIncomingPoQuantity(incomingPo);
+        rec.setIncomingTransferQuantity(incomingTransfers);
+        rec.setPreferredSupplier(supplier);
+        rec.setAvgDailyDemand(avgDemand.setScale(4, RoundingMode.HALF_UP));
         rec.setLeadTimeDays(leadTimeDays);
         rec.setSafetyStock(safetyStock);
         rec.setReorderPoint(reorderPoint);
@@ -840,9 +1183,14 @@ public class DemoDataSeeder {
         rec.setRecommendedQuantity(recommendedQty);
         rec.setPriority(priority);
         rec.setStatus(status);
-        rec.setForecastId(forecastId);
+        rec.setForecastId(forecastOpt.map(DemandForecast::getId).orElse(null));
         rec.setPurchaseOrderId(purchaseOrderId);
         rec.setNotes(notes);
         replenishmentRepository.saveAndFlush(rec);
+        existingStatusKeys.add(statusKey);
+        return true;
+    }
+
+    private record ReceiptLine(PurchaseOrderItem poItem, int receivedQty) {
     }
 }

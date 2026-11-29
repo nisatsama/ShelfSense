@@ -105,14 +105,21 @@ public class ReplenishmentService {
                     .orElse(fallbackDailyDemand);
 
             double demandDouble = avgDailyDemand.doubleValue();
-            int safetyStock = Math.max(1, (int) Math.ceil(demandDouble * Math.sqrt(defaultLeadTime) * 0.5));
-            int reorderPoint = (int) Math.ceil(demandDouble * defaultLeadTime) + safetyStock;
-            int targetStock = (int) Math.ceil(demandDouble * (defaultLeadTime + reviewPeriodDays)) + safetyStock;
 
             int incomingFromPo = purchaseOrderRepository.sumIncomingQuantity(productId, locationId, OPEN_PO_STATUSES);
             int incomingFromInTransit = transferRepository.sumIncomingInTransit(productId, locationId, IN_TRANSIT_TRANSFER_STATUSES);
             int incomingFromApprovedTransfers = transferRepository.sumPendingRequested(productId, locationId, APPROVED_TRANSFER_STATUSES);
-            int incomingStock = incomingFromPo + incomingFromInTransit + incomingFromApprovedTransfers;
+            int incomingTransfers = incomingFromInTransit + incomingFromApprovedTransfers;
+            int incomingStock = incomingFromPo + incomingTransfers;
+
+            Supplier preferredSupplier = inv.getProduct().getPreferredSupplier();
+            int effectiveLeadTime = (leadTimeDaysOverride == null && preferredSupplier != null)
+                    ? preferredSupplier.getLeadTimeDays()
+                    : defaultLeadTime;
+
+            int safetyStock = Math.max(1, (int) Math.ceil(demandDouble * Math.sqrt(effectiveLeadTime) * 0.5));
+            int reorderPoint = (int) Math.ceil(demandDouble * effectiveLeadTime) + safetyStock;
+            int targetStock = (int) Math.ceil(demandDouble * (effectiveLeadTime + reviewPeriodDays)) + safetyStock;
 
             int available = inv.getAvailable();
             int effectiveStock = available + incomingStock;
@@ -134,8 +141,11 @@ public class ReplenishmentService {
             rec.setReservedStock(inv.getReserved());
             rec.setAvailableStock(available);
             rec.setIncomingStock(incomingStock);
+            rec.setIncomingPoQuantity(incomingFromPo);
+            rec.setIncomingTransferQuantity(incomingTransfers);
+            rec.setPreferredSupplier(preferredSupplier);
             rec.setAvgDailyDemand(avgDailyDemand.setScale(4, RoundingMode.HALF_UP));
-            rec.setLeadTimeDays(defaultLeadTime);
+            rec.setLeadTimeDays(effectiveLeadTime);
             rec.setSafetyStock(safetyStock);
             rec.setReorderPoint(reorderPoint);
             rec.setTargetStock(targetStock);

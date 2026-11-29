@@ -28,9 +28,9 @@ import com.nisatsama.shelfsense.procurement.Supplier;
 import com.nisatsama.shelfsense.procurement.SupplierRepository;
 import com.nisatsama.shelfsense.product.Product;
 import com.nisatsama.shelfsense.product.ProductRepository;
-import com.nisatsama.shelfsense.replenishment.ReplenishmentPriority;
 import com.nisatsama.shelfsense.replenishment.ReplenishmentRecommendation;
 import com.nisatsama.shelfsense.replenishment.ReplenishmentRecommendationRepository;
+import com.nisatsama.shelfsense.replenishment.ReplenishmentService;
 import com.nisatsama.shelfsense.replenishment.ReplenishmentStatus;
 import com.nisatsama.shelfsense.reservation.Reservation;
 import com.nisatsama.shelfsense.reservation.ReservationRepository;
@@ -71,20 +71,6 @@ public class DemoDataSeeder {
     private static final String DEMO_ADJUSTMENT_KEY_PREFIX = "DEMO-ADJ-";
     private static final String DEMO_RECEIPT_KEY_PREFIX = "DEMO-DEMO-GRN-";
 
-    private static final EnumSet<PurchaseOrderStatus> OPEN_PO_STATUSES = EnumSet.of(
-            PurchaseOrderStatus.APPROVED,
-            PurchaseOrderStatus.ORDERED,
-            PurchaseOrderStatus.PARTIALLY_RECEIVED
-    );
-    private static final EnumSet<TransferStatus> IN_TRANSIT_TRANSFER_STATUSES = EnumSet.of(
-            TransferStatus.DISPATCHED,
-            TransferStatus.IN_TRANSIT,
-            TransferStatus.PARTIALLY_RECEIVED
-    );
-    private static final EnumSet<TransferStatus> APPROVED_TRANSFER_STATUSES = EnumSet.of(
-            TransferStatus.APPROVED
-    );
-
     private final DemoProperties demoProperties;
     private final AccountRepository accountRepository;
     private final PasswordEncoder passwordEncoder;
@@ -100,6 +86,7 @@ public class DemoDataSeeder {
     private final GoodsReceiptRepository goodsReceiptRepository;
     private final DemandForecastRepository forecastRepository;
     private final ReplenishmentRecommendationRepository replenishmentRepository;
+    private final ReplenishmentService replenishmentService;
     private final DemoHistoricalDemandSeeder historicalDemandSeeder;
     private final DemoForecastProvisioningService forecastProvisioningService;
     private final Clock clock;
@@ -120,6 +107,7 @@ public class DemoDataSeeder {
             GoodsReceiptRepository goodsReceiptRepository,
             DemandForecastRepository forecastRepository,
             ReplenishmentRecommendationRepository replenishmentRepository,
+            ReplenishmentService replenishmentService,
             DemoHistoricalDemandSeeder historicalDemandSeeder,
             DemoForecastProvisioningService forecastProvisioningService,
             Clock clock
@@ -139,6 +127,7 @@ public class DemoDataSeeder {
         this.goodsReceiptRepository = goodsReceiptRepository;
         this.forecastRepository = forecastRepository;
         this.replenishmentRepository = replenishmentRepository;
+        this.replenishmentService = replenishmentService;
         this.historicalDemandSeeder = historicalDemandSeeder;
         this.forecastProvisioningService = forecastProvisioningService;
         this.clock = clock;
@@ -1142,46 +1131,38 @@ public class DemoDataSeeder {
         }
         int leadTimeDays = supplier != null ? supplier.getLeadTimeDays() : 5;
 
-        int incomingPo = purchaseOrderRepository.sumIncomingQuantity(product.getId(), location.getId(), OPEN_PO_STATUSES);
-        int incomingInTransit = transferRepository.sumIncomingInTransit(product.getId(), location.getId(), IN_TRANSIT_TRANSFER_STATUSES);
-        int incomingApproved = transferRepository.sumPendingRequested(product.getId(), location.getId(), APPROVED_TRANSFER_STATUSES);
-        int incomingTransfers = incomingInTransit + incomingApproved;
-        int incomingStock = incomingPo + incomingTransfers;
+        ReplenishmentService.ReplenishmentCalculation calc = replenishmentService.calculateMetrics(
+                inv, avgDemand, leadTimeDays, 14
+        );
 
-        int safetyStock = Math.max(2, (int) Math.ceil(avgDemand.doubleValue() * Math.sqrt(leadTimeDays) * 0.5));
-        int reorderPoint = (int) Math.ceil(avgDemand.doubleValue() * leadTimeDays) + safetyStock;
-        int targetStock = (int) Math.ceil(avgDemand.doubleValue() * (leadTimeDays + 14)) + safetyStock;
-        int available = inv.getAvailable();
-        int recommendedQty = Math.max(8, targetStock - (available + incomingStock));
-
-        ReplenishmentPriority priority;
-        if (available <= 0 || available <= safetyStock) {
-            priority = ReplenishmentPriority.CRITICAL;
-        } else if (available <= Math.max(1, reorderPoint / 2)) {
-            priority = ReplenishmentPriority.HIGH;
-        } else if (available <= reorderPoint) {
-            priority = ReplenishmentPriority.MEDIUM;
-        } else {
-            priority = ReplenishmentPriority.LOW;
+        // Enforce real replenishment engine rules:
+        // - Active PENDING/APPROVED recommendations require effectiveStock <= reorderPoint and positive deficit.
+        // - Historical ORDERED/DISMISSED traces require available <= reorderPoint and positive target deficit.
+        if (status == ReplenishmentStatus.PENDING || status == ReplenishmentStatus.APPROVED) {
+            if (!calc.needsReplenishment()) {
+                return false;
+            }
+        } else if (calc.availableStock() > calc.reorderPoint() || calc.recommendedQuantity() <= 0) {
+            return false;
         }
 
         ReplenishmentRecommendation rec = new ReplenishmentRecommendation();
         rec.setProduct(product);
         rec.setLocation(location);
-        rec.setCurrentOnHand(inv.getOnHand());
-        rec.setReservedStock(inv.getReserved());
-        rec.setAvailableStock(available);
-        rec.setIncomingStock(incomingStock);
-        rec.setIncomingPoQuantity(incomingPo);
-        rec.setIncomingTransferQuantity(incomingTransfers);
+        rec.setCurrentOnHand(calc.currentOnHand());
+        rec.setReservedStock(calc.reservedStock());
+        rec.setAvailableStock(calc.availableStock());
+        rec.setIncomingStock(calc.incomingStock());
+        rec.setIncomingPoQuantity(calc.incomingPoQuantity());
+        rec.setIncomingTransferQuantity(calc.incomingTransferQuantity());
         rec.setPreferredSupplier(supplier);
         rec.setAvgDailyDemand(avgDemand.setScale(4, RoundingMode.HALF_UP));
         rec.setLeadTimeDays(leadTimeDays);
-        rec.setSafetyStock(safetyStock);
-        rec.setReorderPoint(reorderPoint);
-        rec.setTargetStock(targetStock);
-        rec.setRecommendedQuantity(recommendedQty);
-        rec.setPriority(priority);
+        rec.setSafetyStock(calc.safetyStock());
+        rec.setReorderPoint(calc.reorderPoint());
+        rec.setTargetStock(calc.targetStock());
+        rec.setRecommendedQuantity(calc.recommendedQuantity());
+        rec.setPriority(calc.priority());
         rec.setStatus(status);
         rec.setForecastId(forecastOpt.map(DemandForecast::getId).orElse(null));
         rec.setPurchaseOrderId(purchaseOrderId);

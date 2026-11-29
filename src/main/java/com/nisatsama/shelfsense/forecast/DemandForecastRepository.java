@@ -23,4 +23,6 @@ public interface DemandForecastRepository extends JpaRepository<DemandForecast, 
     Optional<DemandForecast> findTopByProductIdAndLocationIdOrderByGeneratedAtDescIdDesc(Long productId, Long locationId);
 
     boolean existsByProductIdAndLocationIdAndSource(Long productId, Long locationId, String source);
+
+    long countBySource(String source);
 }

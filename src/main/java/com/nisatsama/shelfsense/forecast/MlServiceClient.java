@@ -13,6 +13,7 @@ import java.util.Map;
 public class MlServiceClient {
 
     private final RestClient restClient;
+    private final RestClient batchRestClient;
 
     public MlServiceClient(
             @Value("${shelfsense.ml.base-url:http://localhost:8001}") String baseUrl,
@@ -26,6 +27,14 @@ public class MlServiceClient {
                 .baseUrl(baseUrl)
                 .requestFactory(factory)
                 .build();
+
+        SimpleClientHttpRequestFactory batchFactory = new SimpleClientHttpRequestFactory();
+        batchFactory.setConnectTimeout(Math.max(connectTimeoutMs, 5000));
+        batchFactory.setReadTimeout(Math.max(readTimeoutMs, 25000));
+        this.batchRestClient = RestClient.builder()
+                .baseUrl(baseUrl)
+                .requestFactory(batchFactory)
+                .build();
     }
 
     public MlPredictionResult predict(MlPredictionPayload payload) {
@@ -36,17 +45,55 @@ public class MlServiceClient {
                     .body(payload)
                     .retrieve()
                     .body(MlPredictionResult.class);
-            if (result == null || result.predicted_daily_demand() < 0
-                    || Double.isNaN(result.predicted_daily_demand())
-                    || Double.isInfinite(result.predicted_daily_demand())
-                    || result.model_version() == null || result.model_version().isBlank()) {
-                throw new MlServiceUnavailableException("ML service returned an invalid forecast payload.");
-            }
+            validatePredictionResult(result);
             return result;
         } catch (MlServiceUnavailableException ex) {
             throw ex;
         } catch (Exception ex) {
             throw new MlServiceUnavailableException("Demand forecasting ML service is currently unavailable: " + ex.getMessage(), ex);
+        }
+    }
+
+    public List<MlPredictionResult> predictBatch(List<MlPredictionPayload> payloads) {
+        if (payloads == null || payloads.isEmpty()) {
+            return List.of();
+        }
+        try {
+            MlBatchResult result = batchRestClient.post()
+                    .uri("/api/v1/forecast/batch")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(new MlBatchPayload(payloads))
+                    .retrieve()
+                    .body(MlBatchResult.class);
+            if (result == null || result.predictions() == null || result.predictions().size() != payloads.size()) {
+                throw new MlServiceUnavailableException("ML service returned an incomplete batch forecast payload.");
+            }
+            for (MlPredictionResult prediction : result.predictions()) {
+                validatePredictionResult(prediction);
+            }
+            return result.predictions();
+        } catch (MlServiceUnavailableException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new MlServiceUnavailableException("Demand forecasting ML batch service is currently unavailable: " + ex.getMessage(), ex);
+        }
+    }
+
+    private static void validatePredictionResult(MlPredictionResult result) {
+        if (result == null
+                || result.predicted_daily_demand() < 0
+                || !Double.isFinite(result.predicted_daily_demand())
+                || result.predicted_total_demand() < 0
+                || !Double.isFinite(result.predicted_total_demand())
+                || result.model_version() == null || result.model_version().isBlank()) {
+            throw new MlServiceUnavailableException("ML service returned an invalid forecast payload.");
+        }
+        if (result.daily_predictions() != null) {
+            for (MlDailyPoint point : result.daily_predictions()) {
+                if (point == null || point.predicted_demand() < 0 || !Double.isFinite(point.predicted_demand())) {
+                    throw new MlServiceUnavailableException("ML service returned invalid daily prediction values.");
+                }
+            }
         }
     }
 
@@ -64,6 +111,16 @@ public class MlServiceClient {
                     "error", "ML forecasting service is unreachable."
             );
         }
+    }
+
+    public record MlBatchPayload(List<MlPredictionPayload> requests) {
+    }
+
+    public record MlBatchResult(
+            int count,
+            String model_version,
+            List<MlPredictionResult> predictions
+    ) {
     }
 
     public record MlPredictionPayload(

@@ -6,7 +6,7 @@
 It enables retailers to manage products and stock across multiple locations, coordinate procurement and inventory transfers, handle concurrent reservations, and generate demand forecasts and replenishment recommendations.
 
 <p align="center">
-  <a href="https://shelf-sense-wine.vercel.app/login"><strong>Live Demo</strong></a> ·
+  <a href="https://shelf-sense-nisat-s-projects.vercel.app/"><strong>Live Demo</strong></a> ·
   <a href="https://github.com/nisatsama/ShelfSense"><strong>Source Code</strong></a> ·
   <a href="docs/API.md"><strong>API Reference</strong></a>
 </p>
@@ -17,7 +17,7 @@ It enables retailers to manage products and stock across multiple locations, coo
 
 | Component | Deployment | Technology |
 |---|---|---|
-| Frontend | [ShelfSense Web App](https://shelf-sense-nisat-s-projects.vercel.app/)) | Vercel · React |
+| Frontend | [ShelfSense Web App](https://shelf-sense-nisat-s-projects.vercel.app/) | Vercel · React |
 | Backend | [Spring Boot API](https://shelfsense-3icj.onrender.com/) | Render · Java |
 | ML Service | [Forecasting API](https://shelfsense-ml-api.onrender.com/) | Render · FastAPI |
 

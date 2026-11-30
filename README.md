@@ -23,7 +23,7 @@ It enables retailers to manage products and stock across multiple locations, coo
 
 **Service endpoints**
 
-- [Frontend Login](https://shelf-sense-wine.vercel.app/login)
+- [Frontend Login](https://shelf-sense-nisat-s-projects.vercel.app/)
 - [Backend Health](https://shelfsense-3icj.onrender.com/actuator/health)
 - [ML Health](https://shelfsense-ml-api.onrender.com/health)
 - [ML API Documentation](https://shelfsense-ml-api.onrender.com/docs)
